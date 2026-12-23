@@ -382,7 +382,7 @@ bash scripts/release.sh                          # 版本一致性 + 工作区�
 
 ## 附录 B · 实测基线速查（2026-12-23）
 
-- Rust 源码 2,110 行 / 10 模块；外部依赖 3 个；测试 18/18。
+- Rust 源码 2,110 行 / 10 模块；外部依赖 3 个；测试 18/18；入库文件 36 个（主分支 `main`，基线 tag `v0.1.0` 为附注 tag）。
 - 上线态 `dist`：16 文件 / 106 站内链接 / `digest d06d4ef2…`。
 - 18 条 HTTP 路由全绿，`/nope.html`、`/../blog.toml` 404。
 - 工具链 `stable-x86_64-pc-windows-gnu`；git 2.55.0.windows.3；基线 tag `v0.1.0`。
