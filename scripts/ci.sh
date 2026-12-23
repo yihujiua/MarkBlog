@@ -4,6 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BASE="${BASE_URL:-https://example.com}"
 
+# 本机 Rust 装在 ~/.cargo/bin 且未加入 PATH；发布门禁由 release.sh 间接调用时
+# 不会带上交互式 shell 的 PATH，因此在此自举，保证"CI 能过的本机也能过"。
+if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+command -v cargo >/dev/null 2>&1 || { echo "ci: cargo 不在 PATH" >&2; exit 1; }
+
 CARGO=(cargo)
 if command -v rustup >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep -q 'stable-x86_64-pc-windows-gnu'; then
   CARGO=(cargo +stable-x86_64-pc-windows-gnu)
