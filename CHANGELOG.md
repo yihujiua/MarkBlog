@@ -30,6 +30,24 @@
   与 2 个 CLI 集成测试（`v0.1.0` digest 兼容断言、真实 HTTP 连线 + UI/CLI digest 一致断言）。
   当前 `cargo test` 27/27。
 
+### Added（v0.2.0 控制面前端 · M2 实施中）
+
+- **控制面前端**：新增 `control/`（`index.html` / `style.css` / `api.js` / `views.js` / `app.js`），
+  由 `markblog api` 按白名单直出；`index.html` 由 Rust 后端注入版本与部署档位占位符（§4.5）。
+  原生 ES modules + CSS 变量令牌，无 node/npm/Vite、无 CDN、无外部字体（A2 / A3 / G6）。
+- **五页 UI**：概览 / 内容 / 配置 / 构建与发布 / 报告，按 Ardot 正式设计稿 `761182147296064`
+  的设计 token 实现；「主题与 i18n / 扩展」为配置页内分组，覆盖链仅配置页，E1–E8 健康度落在报告页只读分区。
+- **schema 驱动表单**：配置页字段由 `GET /api/config` 的 `fields` 按 `group` 自动生成，
+  前端不硬编码字段清单；diff 预览为本地计算，提交覆盖走尚未落地的 `PUT /api/config`（结构化 501）。
+- **轮询日志与双动作**：2s 轮询 `?since=<字节偏移>` 追加日志增量、终态 `poll=false` 停止；
+  「预览 → `preview/`」与「发布 → `dist/`」为独立动作并显示目标目录（R3 缓解）。
+- **同源校验**：后端对写操作校验 `Origin`/`Host`；CSRF token 与授权单 token 不混为一个概念（§4.6）。
+- **状态契约增强**：`GET /api/status` 增加 `files` / `links` 运行时字段，供概览与报告页展示实时门禁结果。
+- **测试与门禁**：新增 4 个单测（资产白名单/服务端注入/防穿越、status 身份字段、同源校验、
+  schema 字段集合与 `CONFIG_SCHEMA` 精确对照）与 2 个 CLI 集成测试（前端 HTTP 连线、
+  控制面资产不进 `dist`）；`scripts/ci.sh` 增至 5 步，新增防漂移门禁（资产齐备、零 CDN/零 node 链、
+  前端不硬编码 schema 字段、产物面零控制面代码）。
+
 ### Changed
 
 - 决策点 D1–D5 全部采纳推荐并写入 ADR；追加 A11（日志轮询）、A12（UI 收窄）、A13（token 环境变量注入）。

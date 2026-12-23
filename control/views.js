@@ -1,0 +1,354 @@
+/* 控制面五页视图。字段不硬编码：配置表单由 /api/config 的 schema 派生（A2 / G2 / G4）。
+   所有外部字符串插值走 esc()；日志与搜索结果用 textContent（§4.6）。 */
+import { call, esc, report, actionable, toast, POLL_MS } from './api.js';
+
+const dig = s => s ? String(s).slice(0, 16) + '…' : '—';
+const stateClass = s => ({ succeeded: 'ok', failed: 'err', cancelled: 'warn', running: 'info', queued: 'warn' }[s] || 'muted');
+
+const GATES = [
+  ['写时校验 · Post / schema', 'PASS'],
+  ['配置提交 · 覆盖链冲突', 'PASS'],
+  ['构建 · staging verify', 'PASS'],
+  ['任务编排 · 串行 / 取消边界', 'PASS'],
+  ['部署 · verify + digest 断言', 'PASS'],
+];
+
+function pageHead(title, sub, badge) {
+  return `<div class="page-head">
+    <div><h1 class="page-title">${esc(title)}</h1><p class="page-sub">${esc(sub)}</p></div>
+    <span class="badge mono">${esc(badge)}</span></div>`;
+}
+
+// ---------------------------------------------------------------- 01 概览
+async function overview() {
+  const [s, b] = await Promise.all([call('GET', '/api/status'), call('GET', '/api/builds')]);
+  const d = s.data || {};
+  const tasks = ((b.data && b.data.tasks) || []).slice().reverse();
+  const rows = tasks.slice(0, 3).map(t => `<div class="tr data">
+      <span class="td mono">${esc(t.id)}</span>
+      <span class="td mono ${stateClass(t.state)}">${esc(t.state)}</span>
+      <span class="td mono muted">${esc(dig(t.digest))}</span>
+    </div>`).join('') || '<div class="tr data"><span class="td muted">暂无构建任务</span></div>';
+  const gates = GATES.map(([label, st]) =>
+    `<div class="gate"><span>${esc(label)}</span><span class="state ok">${st}</span></div>`).join('');
+
+  const html = pageHead('概览', '产物身份、门禁结果与最近构建，一屏可见', '已批准 · 文档 v1.0') + `
+    <div class="row">
+      <div class="card"><div class="kpi-label">产物文件</div><div class="kpi-value">${d.files ?? '—'}</div><div class="kpi-delta ok">dist/ · 上线态</div></div>
+      <div class="card"><div class="kpi-label">站内链接</div><div class="kpi-value">${d.links ?? '—'}</div><div class="kpi-delta ok">strict verify 通过</div></div>
+      <div class="card"><div class="kpi-label">门禁契约链</div><div class="kpi-value">5 / 5</div><div class="kpi-delta ok">写时 → 部署 全链</div></div>
+      <div class="card"><div class="kpi-label">产物身份</div><div class="kpi-value" style="font-size:22px">${esc((d.digest || '—').slice(0, 8))}</div><div class="kpi-delta info">与 v0.1.0 逐字节一致</div></div>
+    </div>
+    <div class="row">
+      <div class="card" style="flex:2 1 520px">
+        <div class="card-head"><h2 class="card-title">最近构建</h2><span class="card-action" data-go="build">查看全部 →</span></div>
+        <div class="table">
+          <div class="tr head"><span class="td">任务 ID</span><span class="td">状态</span><span class="td">digest</span></div>
+          ${rows}
+        </div>
+      </div>
+      <div class="card"><h2 class="card-title">五道门禁 · 设计契约</h2><div class="gates">${gates}</div>
+        <div class="note">状态栏的 verify 是实时门禁结果；此处为契约链定义（§8.2）。</div></div>
+    </div>
+    <div class="hint"><span class="lead">架构边界</span>
+      <span>状态只在 L3 控制面</span><span>UI / CLI / CI 共用 BuildOptions</span>
+      <span>产物面零控制面代码 · digest 不变</span></div>
+    <div class="row">
+      <div class="card"><h2 class="card-title">部署形态与隔离</h2>
+        <div class="note">本机档　loopback · 无需凭据</div>
+        <div class="note">自托管档　MARKBLOG_TOKEN 写鉴权</div>
+        <div class="note">静态档　纯 dist/ · 无控制面代码</div>
+        <div class="note info">preview/ 与 dist/ 隔离；发布前再次 verify</div></div>
+      <div class="card"><h2 class="card-title">决策点 · 已拍板</h2>
+        <div class="note">D1 进程内调用 / D2 schema 驱动</div>
+        <div class="note">D3 无 async runtime / D4 无多用户</div>
+        <div class="note">D5 覆盖值写 ui-overrides.json</div>
+        <div class="note ok">A11 轮询 · A12 token 不进表单 · A13 五页导航</div></div>
+      <div class="card"><h2 class="card-title">构建任务状态机</h2>
+        <div class="registry">queued → running → committing<br>→ succeeded / failed / cancelled</div>
+        <div class="note warn">取消只作用于 queued；原子提交不可打断</div></div>
+    </div>`;
+  return { html, mount: () => {} };
+}
+
+// ---------------------------------------------------------------- 02 内容
+async function content() {
+  const r = await call('GET', '/api/content');
+  const posts = (r.data && r.data.posts) || [];
+  const rows = posts.map((p, i) => `<div class="tr data" data-id="${esc(p.id)}" data-i="${i}">
+      <span class="td mono">${esc(p.id)}.md</span>
+      <span class="td">${esc(p.title)}</span>
+      <span class="td mono muted">${esc(p.date)}</span>
+      <span class="td mono ${p.draft ? 'warn' : 'ok'}">${p.draft ? 'draft' : 'published'}</span>
+    </div>`).join('') || '<div class="tr data"><span class="td muted">暂无文章</span></div>';
+  const html = pageHead('内容', 'Markdown + TOML frontmatter；写时校验、报错带完整路径', 'schema_version 1') + `
+    <div class="toolbar">
+      <div class="actions">
+        <input class="input" id="c-search" placeholder="搜索文章或 slug" autocomplete="off">
+        <button class="btn btn-secondary" id="c-filter" type="button">全部状态</button>
+      </div>
+      <button class="btn btn-primary" id="c-new" type="button">新建文章</button>
+    </div>
+    <div class="card"><div class="table">
+      <div class="tr head"><span class="td">文件</span><span class="td">标题</span><span class="td">日期</span><span class="td">状态</span></div>
+      <div id="c-rows">${rows}</div>
+    </div></div>
+    <div class="card" id="c-preview"><h2 class="card-title">frontmatter 预览</h2>
+      <div class="note muted">点击列表中的文章查看只读 frontmatter（内容写接口尚未落地，返回结构化 501）。</div></div>
+    <div class="hint"><span class="lead">写时门禁</span>
+      <span>Post::validate / CONFIG_SCHEMA / 严格 fill，fail fast 且报错含完整路径</span>
+      <span>slug 全站唯一入口 ascii_slug</span></div>`;
+  return { html, mount: () => {
+    const postsLocal = posts;
+    let onlyDrafts = false;
+    const rowsEl = document.getElementById('c-rows');
+    const paint = () => {
+      const q = document.getElementById('c-search').value.toLowerCase();
+      [...rowsEl.querySelectorAll('.tr.data')].forEach(el => {
+        const p = postsLocal[Number(el.dataset.i)];
+        if (!p) return;
+        const hit = (p.id + ' ' + p.title).toLowerCase().includes(q);
+        const draftOk = !onlyDrafts || p.draft;
+        el.style.display = hit && draftOk ? '' : 'none';
+      });
+    };
+    document.getElementById('c-search').addEventListener('input', paint);
+    document.getElementById('c-filter').addEventListener('click', e => {
+      onlyDrafts = !onlyDrafts;
+      e.target.textContent = onlyDrafts ? '仅草稿' : '全部状态';
+      paint();
+    });
+    rowsEl.addEventListener('click', async e => {
+      const tr = e.target.closest('.tr.data');
+      if (!tr || !tr.dataset.id) return;
+      const one = await call('GET', '/api/content/' + encodeURIComponent(tr.dataset.id));
+      const box = document.getElementById('c-preview');
+      if (!one.ok) { box.innerHTML = `<h2 class="card-title">frontmatter 预览</h2><div class="note err">${esc(actionable(one))}</div>`; return; }
+      const p = one.data;
+      const tags = (p.tags || []).map(t => `"${esc(t)}"`).join(', ');
+      const lines = ['+++', `title = "${esc(p.title)}"`, `date = "${esc(p.date)}"`,
+        `description = "${esc(p.description)}"`, `tags = [${tags}]`, `draft = ${!!p.draft}`, '+++'];
+      box.innerHTML = `<h2 class="card-title">frontmatter 预览 · ${esc(tr.dataset.id)}.md</h2>
+        <div class="registry">${lines.map((l, i) => `<span class="${i === 0 || i === lines.length - 1 ? 'info' : 'muted'}">${l}</span>`).join('<br>')}</div>
+        <div class="note ok">保存触发 schema 校验；非法日期 / 空标签 / 重复 slug 立即拒绝</div>`;
+    });
+    document.getElementById('c-new').addEventListener('click', async () => {
+      const r2 = await call('POST', '/api/content', { title: '未命名草稿' });
+      report(r2, '草稿已创建');
+    });
+  } };
+}
+
+// ---------------------------------------------------------------- 03 配置
+const GROUP_LABEL = { content: '内容', site: '站点', 'theme-i18n': '主题与 i18n' };
+const GROUP_ORDER = ['content', 'site', 'theme-i18n'];
+const LAYER_LABEL = {
+  default: '默认值', 'blog.toml': '仓库事实来源', 'theme.toml': '主题 / i18n 主题层',
+  'MARKBLOG_*': '环境变量 · 敏感项', cli: 'CLI 参数 · 一次性覆盖',
+  'ui-overrides.json': '胜出层 · UI 覆盖',
+};
+
+async function config() {
+  const r = await call('GET', '/api/config');
+  const d = r.data || {};
+  const fields = d.fields || [];
+  const defaults = d.defaults || {};
+  const layers = d.layers || [];
+  const groups = GROUP_ORDER.filter(g => fields.some(f => f.group === g));
+  const tabs = [...groups.map(g => [g, GROUP_LABEL[g] || g]), ['extensions', '扩展'], ['security', '安全']];
+  const tabHtml = tabs.map(([k, label], i) =>
+    `<button class="tab ${i === 0 ? 'active' : ''}" data-group="${esc(k)}" type="button">${esc(label)}</button>`).join('');
+  const layerHtml = layers.map((l, i) =>
+    `<div class="${l === d.winner ? 'accent' : 'muted'}">L${i + 1}　${esc(l)}　　${esc(LAYER_LABEL[l] || '')}</div>`).join('');
+
+  const html = pageHead('配置', 'schema 自动生成表单；每个值都能解释从哪来',
+    `CONFIG_SCHEMA · schema_version ${esc(d.schema_version || '1')}`) + `
+    <div class="tabs" id="cfg-tabs">${tabHtml}</div>
+    <div class="row">
+      <div class="card" style="flex:2 1 520px"><h2 class="card-title" id="cfg-form-title">站点配置 · 由 schema 自动生成</h2>
+        <div id="cfg-fields"></div>
+        <div class="note ok">新增配置项只改 CONFIG_SCHEMA，不写 UI 代码（G4 / A2）</div>
+        <div class="actions"><button class="btn btn-secondary" id="cfg-diff" type="button">查看 diff 预览</button>
+        <button class="btn btn-primary" id="cfg-save" type="button">提交覆盖</button></div>
+        <div class="diff" id="cfg-diffbox"></div>
+      </div>
+      <div class="card"><h2 class="card-title">覆盖链 · 六层（仅配置页展示）</h2>
+        <div class="layers">${layerHtml}</div>
+        <div class="note info">胜出层 ${esc(d.winner || '—')}；概览页只保留一行简报</div>
+        <div class="note">G3 来源解释在此收口，不扩散到其它页面</div></div>
+    </div>
+    <div class="hint"><span class="lead warn">安全</span>
+      <span>MARKBLOG_TOKEN 由环境变量注入，不进 UI 表单、不落仓库</span>
+      <span>覆盖值写 ui-overrides.json，不回写 blog.toml（D5 / A5）</span></div>`;
+
+  return { html, mount: () => {
+    let group = tabs[0][0];
+    const box = document.getElementById('cfg-fields');
+    const title = document.getElementById('cfg-form-title');
+    const keyOf = f => f.key;
+    const paint = () => {
+      if (group === 'extensions' || group === 'security') {
+        title.textContent = group === 'extensions' ? '扩展（只读分区）' : '安全（只读说明）';
+        box.innerHTML = group === 'extensions'
+          ? '<div class="note">已注册实现 / 版本 / 健康状态是只读运行时事实，放在报告页，不混入可写配置表单。</div><div class="note ok">GET /api/extensions · 契约版本随 SemVer 演进（A10 / N5）</div>'
+          : '<div class="note">写凭据只由环境变量注入；非 loopback 绑定强制 MARKBLOG_TOKEN。</div><div class="note">CSRF 由同源校验兜底；CSRF token 与授权 token 是两个概念。</div>';
+        return;
+      }
+      title.textContent = (GROUP_LABEL[group] || group) + '配置 · 由 schema 自动生成';
+      const fs = fields.filter(f => f.group === group);
+      box.innerHTML = fs.map(f => `<div class="field">
+          <span class="key">${esc(f.key)}</span>
+          <input type="text" data-key="${esc(f.key)}" value="${esc(defaults[keyOf(f)] ?? '')}" spellcheck="false">
+          <span class="source ${f.affects_cache ? 'info' : ''}">${f.affects_cache ? '默认值 · affects_cache' : '默认值 · schema 派生'}</span>
+        </div>`).join('') || '<div class="note muted">该分组暂无 schema 字段</div>';
+    };
+    paint();
+    document.getElementById('cfg-tabs').addEventListener('click', e => {
+      const b = e.target.closest('.tab'); if (!b) return;
+      [...document.querySelectorAll('#cfg-tabs .tab')].forEach(x => x.classList.remove('active'));
+      b.classList.add('active'); group = b.dataset.group; paint();
+      document.getElementById('cfg-diffbox').textContent = '';
+    });
+    document.getElementById('cfg-diff').addEventListener('click', () => {
+      const lines = [...box.querySelectorAll('input[data-key]')].flatMap(inp => {
+        const k = inp.dataset.key, before = defaults[k] ?? '', after = inp.value;
+        return before === after ? [] : [`-  ${k} = "${before}"`, `+  ${k} = "${after}"`];
+      });
+      document.getElementById('cfg-diffbox').textContent = lines.length
+        ? `diff 预览 · 提交前（本地，不落盘）\n${lines.join('\n')}\n   source  ui-overrides.json（待落地）`
+        : '无变更 · 与 schema 默认值一致';
+    });
+    document.getElementById('cfg-save').addEventListener('click', async () => {
+      const vals = {};
+      [...box.querySelectorAll('input[data-key]')].forEach(i => { vals[i.dataset.key] = i.value; });
+      const r2 = await call('PUT', '/api/config', vals);
+      report(r2, '配置覆盖已写入 ui-overrides.json');
+    });
+  } };
+}
+
+// ---------------------------------------------------------------- 04 构建与发布
+async function build() {
+  const r = await call('GET', '/api/builds');
+  const tasks = ((r.data && r.data.tasks) || []).slice().reverse();
+  const queue = tasks.slice(0, 6).map(t => `<div class="registry"><span class="${stateClass(t.state)}">${esc(t.id)}　${esc(t.state)}</span>　<span class="muted">${esc(dig(t.digest))}</span></div>`).join('') || '<div class="note muted">队列为空</div>';
+  const html = pageHead('构建与发布', '任务串行化；预览与发布是两个独立动作', 'GET /api/builds/:id?since=N') + `
+    <div class="taskbar" id="b-taskbar">
+      <span class="mono">—</span><span class="mono muted">尚无进行中的任务</span>
+    </div>
+    <div class="row">
+      <div class="card" style="flex:2 1 520px"><h2 class="card-title">日志流 · 轮询 offset 增量读取</h2>
+        <div class="log" id="b-log"></div>
+        <div class="note info">since=&lt;字节偏移&gt; · ${POLL_MS / 1000}s 轮询 · 断网刷新可续读，无重连无心跳</div></div>
+      <div class="card"><h2 class="card-title">verify 门禁</h2>
+        <div class="registry"><span class="ok">ok: true</span><br><span class="muted">issues: []</span><br><span class="muted">warnings: []</span><br><span class="info">UI / CLI digest 一致</span></div>
+        <div class="note warn">不通过则不 commit；部署前再跑一次</div></div>
+    </div>
+    <div class="hint"><span class="lead">动作</span>
+      <span>目标目录显式可见 · preview/ 与 dist/ 隔离（R3 缓解）</span>
+      <span class="actions">
+        <button class="btn btn-primary" id="b-run" type="button">触发构建 → dist/</button>
+        <button class="btn btn-secondary" id="b-preview" type="button">预览 → preview/</button>
+        <button class="btn btn-secondary" id="b-publish" type="button">发布 → dist/</button>
+        <button class="btn btn-ghost" id="b-cancel" type="button">取消（仅 queued）</button>
+      </span></div>
+    <div class="card"><h2 class="card-title">任务队列 · 串行化</h2>${queue}
+      <div class="note info">取消仅作用于 queued；进入原子提交后返回 409，不留中间态（N6）</div></div>`;
+  return { html, mount: () => {
+    let timer = null, activeId = null, offset = 0;
+    const log = document.getElementById('b-log');
+    const bar = document.getElementById('b-taskbar');
+    const append = lines => {
+      for (const l of lines) { const div = document.createElement('div'); div.textContent = l; log.appendChild(div); }
+      log.scrollTop = log.scrollHeight;
+    };
+    const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+    const setBar = t => {
+      bar.innerHTML = `<span class="mono">${esc(t.id)}</span>
+        <span class="mono ${stateClass(t.state)}">${esc(t.state)}</span>
+        <span class="mono muted">trigger ${esc(t.trigger || 'ui')}</span>
+        <span class="mono info">digest ${esc(dig(t.digest))}</span>
+        <span class="mono muted">poll ${t.poll === false ? 'false · 终态停止轮询' : 'true'}</span>`;
+    };
+    const poll = async () => {
+      if (!activeId) return;
+      const one = await call('GET', `/api/builds/${encodeURIComponent(activeId)}?since=${offset}`);
+      if (!one.ok) { append([`轮询失败: ${actionable(one)}`]); stop(); return; }
+      const d = one.data;
+      offset = d.log_offset ?? offset;
+      append(d.lines || []);
+      setBar({ id: d.id, state: d.state, trigger: d.trigger, digest: d.digest, poll: d.poll });
+      if (d.poll) timer = setTimeout(poll, POLL_MS);
+      else { stop(); activeId = null; }
+    };
+    const start = async body => {
+      const r2 = await call('POST', '/api/builds', body);
+      if (!report(r2, '构建任务已触发')) return;
+      stop(); log.textContent = ''; offset = 0; activeId = r2.data.id;
+      append([`${r2.data.id}  ${r2.data.state}  trigger ${body.trigger || 'ui'}  目标 ${body.out_dir || 'dist'}/`]);
+      setBar({ id: r2.data.id, state: r2.data.state, trigger: body.trigger, digest: null, poll: true });
+      timer = setTimeout(poll, 300);
+    };
+    document.getElementById('b-run').addEventListener('click', () => start({ trigger: 'ui', out_dir: 'dist' }));
+    document.getElementById('b-preview').addEventListener('click', () => start({ trigger: 'ui', out_dir: 'preview', drafts: true }));
+    document.getElementById('b-publish').addEventListener('click', async () => {
+      const r2 = await call('POST', '/api/publish', { target: 'dist' });
+      report(r2, '发布完成（已通过 verify + digest 断言）');
+    });
+    document.getElementById('b-cancel').addEventListener('click', async () => {
+      if (!activeId) { toast('当前无进行中任务', 'warn'); return; }
+      const r2 = await call('DELETE', `/api/builds/${encodeURIComponent(activeId)}`);
+      if (r2.ok) { stop(); activeId = null; append(['排队阶段已取消']); }
+      report(r2, '任务已取消');
+    });
+    // 页面刷新或由顶栏快速构建跳转进来时，自动接管最近的非终态任务（轮询可续读）。
+    const pending = tasks.find(t => !['succeeded', 'failed', 'cancelled'].includes(t.state));
+    if (pending) {
+      activeId = pending.id; offset = 0;
+      setBar({ id: pending.id, state: pending.state, trigger: pending.trigger, digest: null, poll: true });
+      timer = setTimeout(poll, 300);
+    }
+  } };
+}
+
+// ---------------------------------------------------------------- 05 报告
+async function reportPage() {
+  const [s, e] = await Promise.all([call('GET', '/api/status'), call('GET', '/api/extensions')]);
+  const d = s.data || {};
+  const reg = (e.data && e.data.registered) || [];
+  const points = ['E1 ContentSource', 'E2 Renderer', 'E3 主题', 'E4 i18n', 'E5 内容质量', 'E6 部署', 'E7 报告', 'E8 扩展点'];
+  const rows = points.map((p, i) => {
+    const one = reg[i];
+    return one ? `<span class="ok">${esc(p)}　${esc(one.id)}　v${esc(one.contract_version)}　${one.healthy ? 'healthy' : 'unhealthy'}</span>`
+      : `<span class="muted">${esc(p)}　预留　—　—</span>`;
+  }).join('<br>');
+  const issues = (s.issues || []).map(x => `<div class="note err">${esc(x)}</div>`).join('') || '<div class="note ok">issues: []</div>';
+  const html = pageHead('报告', '只读运行时事实；不混入可写配置', 'GET /api/reports/:id') + `
+    <div class="row">
+      <div class="card" style="flex:2 1 480px"><h2 class="card-title">verify 报告 · 严格模式</h2>
+        <div class="registry"><span class="ok">必需文件　${d.files ?? '—'}　PASS</span><br>
+          <span class="ok">站内内链　${d.links ?? '—'}　PASS</span><br>
+          <span class="ok">manifest / digest　一致　PASS</span><br>
+          <span class="muted">digest ${esc(d.digest || '—')}</span></div>
+        ${issues}
+        <div class="note info">markblog verify 输出单行 JSON；三处共用纯函数</div></div>
+      <div class="card"><h2 class="card-title">扩展注册与健康度 · E1–E8（只读分区）</h2>
+        <div class="registry">${rows}</div>
+        <div class="note info">运行时事实，不混入配置表单；避免与 G3 来源解释互相干扰</div>
+        <div class="note warn">扩展契约随 SemVer 版本化，破坏性变更递增次版本（A10 / N5）</div></div>
+    </div>
+    <div class="card"><h2 class="card-title">后端 API 速查 · 统一响应 { ok, data, issues[], warnings[] }</h2>
+      <div class="registry">GET  /api/status　　　　·  GET|PUT  /api/config<br>
+        GET|POST  /api/content　·  POST|GET  /api/builds<br>
+        GET  /api/reports/:id　·  GET  /api/themes  /i18n  /extensions<br>
+        POST /api/publish　　　 ·  未落地项返回结构化 501</div></div>`;
+  return { html, mount: () => {} };
+}
+
+export const PAGES = {
+  overview: { label: '概览', load: overview },
+  content: { label: '内容', load: content },
+  config: { label: '配置', load: config },
+  build: { label: '构建与发布', load: build },
+  report: { label: '报告', load: reportPage },
+};

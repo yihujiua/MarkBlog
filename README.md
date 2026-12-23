@@ -10,7 +10,7 @@ cargo run -- new hello-world      # 新建草稿 posts/YYYY-MM-DD-hello-world.md
 cargo run -- serve --port 8080    # 预览，产物写 preview/，改完刷新即生效
 cargo run -- build --base-url https://your.domain
 cargo run -- verify --base-url https://your.domain
-cargo run -- api --port 8090       # 控制面后端 API（可选，M1 骨架）
+cargo run -- api --port 8090       # 控制面后端 + 前端 UI，浏览器打开 http://127.0.0.1:8090/
 # 把 dist/ 整个目录交给任意静态托管即可；子路径托管（如 GitHub Pages 项目页）直接传完整 base_url：
 # cargo run -- build --base-url https://user.github.io/blog
 ```
@@ -25,7 +25,7 @@ cargo run -- api --port 8090       # 控制面后端 API（可选，M1 骨架）
 | `build --out-dir <name>` | 产物目录名，默认 `dist`（仅单层目录名） |
 | `build --json` | 单行结构化报告，含 `digest`，供 CI 读取 |
 | `serve --port <n>` | 本地预览，产物写 `preview/`，**不覆盖 `dist/`** |
-| `api [--port <n>] [--bind <addr>]` | 控制面后端 API，默认 `127.0.0.1:8090`；`--port 0` 由系统分配 |
+| `api [--port <n>] [--bind <addr>]` | 控制面后端 API + 前端 UI（`http://127.0.0.1:8090/`），默认 `127.0.0.1:8090`；`--port 0` 由系统分配 |
 | `verify [--base-url <url>] [--dir <name>]` | 默认严格模式，输出单行 JSON；`--no-strict` 允许本地地址 |
 | `clean` | 删除产物、暂存/备份目录与增量缓存 |
 
@@ -73,6 +73,25 @@ curl 'http://127.0.0.1:8090/api/builds/t0001?since=0'
   配置 `CONFIG_SCHEMA` 的 `affects_cache` 驱动增量缓存键，新增配置项无需改缓存逻辑。
 
 本里程碑尚为骨架：`PUT /api/config`、内容写操作、`/api/publish` 返回结构化 501，按版本路线后续落地。
+
+## 控制面前端（v0.2.0 M2 · 按 Ardot 正式设计稿实现）
+
+`api` 服务同时提供控制面前端：浏览器打开 `http://127.0.0.1:8090/`。资产在 `control/`
+（HTML 骨架 + `style.css` + 3 个原生 ES modules），由 Rust 后端按白名单直出并注入版本/部署档位，
+**不复制进 `dist/`**（A9），**不引入 node/npm/Vite 或任何 CDN**（A2 / A3 / G6）。
+
+- **五页导航**：概览 / 内容 / 配置 / 构建与发布 / 报告（`G 1`–`G 5` 快捷键）；设计 token 与
+  [Ardot 正式设计稿](https://ardot.tencent.com/file/761182147296064) 的 00 画板一致，改主题只调 CSS 变量。
+- **配置页**：表单由 `GET /api/config` 的 `fields` 按 `group` 自动生成，不硬编码字段清单；
+  「主题与 i18n / 扩展」为页内分组，六层覆盖链与 diff 预览只在配置页出现（A2 / G2 / G3 / G4）。
+- **构建与发布页**：2s 轮询 `GET /api/builds/:id?since=<offset>` 追加日志增量，终态 `poll=false` 停；
+  「预览 → `preview/`」与「发布 → `dist/`」是两个独立动作并显示目标目录（R3 缓解）。
+- **报告页**：verify 报告与 E1–E8 扩展注册/健康度放在**只读分区**，不混入可写配置表单。
+- **凭据**：写凭据不进 UI 表单、不落仓库；自托管档由环境变量注入，必要时用
+  `sessionStorage.setItem('markblog_token', ...)` 在会话内提供；401 只给可行动提示。后端对所有写操作做 `Origin`/`Host` 同源校验。
+
+`bash scripts/ci.sh` 的第五道断言守住这条边界：控制面资产齐备、无 CDN/无 node 链、
+前端不硬编码 schema 字段、产物目录不含任何控制面代码。
 
 ## 内容格式
 

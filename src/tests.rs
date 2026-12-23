@@ -310,3 +310,73 @@ fn api_request_parser_splits_query_and_headers() {
     assert_eq!(r.headers.get("x-markblog-token").unwrap(), "abc");
     assert_eq!(r.body, "{}");
 }
+
+// ---- §4.5 / §4.6 控制面前端资产：白名单、服务端注入、防穿越 ----
+
+#[test]
+fn control_assets_are_whitelisted_and_server_rendered() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let (html, ct) = api::control_asset(&root, "/", "127.0.0.1").expect("根路径应返回 HTML 骨架");
+    assert_eq!(ct, "text/html; charset=utf-8");
+    let s = String::from_utf8(html).unwrap();
+    assert!(s.starts_with("<!DOCTYPE html>"));
+    assert!(!s.contains("{{version}}") && !s.contains("{{mode}}"), "占位符必须由 Rust 后端注入");
+    assert!(s.contains("0.2.0-m1") && s.contains("本机档"));
+    assert!(s.contains("type=\"module\""), "前端必须是原生 ES modules（A3）");
+    for (p, mime) in [
+        ("/style.css", "text/css; charset=utf-8"),
+        ("/app.js", "text/javascript; charset=utf-8"),
+        ("/api.js", "text/javascript; charset=utf-8"),
+        ("/views.js", "text/javascript; charset=utf-8"),
+    ] {
+        let (b, m) = api::control_asset(&root, p, "127.0.0.1").unwrap_or_else(|| panic!("{} 应在白名单内", p));
+        assert_eq!(m, mime);
+        assert!(!b.is_empty());
+    }
+    for p in ["/../Cargo.toml", "/%2e%2e/Cargo.toml", "/Cargo.toml", "/control", "/secret.txt", "/nested/app.js"] {
+        assert!(api::control_asset(&root, p, "127.0.0.1").is_none(), "{} 必须被白名单/穿越检查拒绝", p);
+    }
+    let (hosted, _) = api::control_asset(&root, "/", "0.0.0.0").unwrap();
+    assert!(String::from_utf8(hosted).unwrap().contains("自托管档"));
+}
+
+#[test]
+fn api_status_exposes_runtime_identity() {
+    let st = api_state("identity");
+    let r = api::dispatch(&st, &api_req("GET", "/api/status"));
+    assert_eq!(r.status, 200);
+    for k in ["\"files\":", "\"links\":", "\"digest\":", "\"winner\":", "\"config_layers\":", "\"recent_build\":"] {
+        assert!(r.body.contains(k), "status 缺 {}: {}", k, r.body);
+    }
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_writes_enforce_same_origin() {
+    let st = api_state("origin");
+    let mut cross = api_req("PUT", "/api/config");
+    cross.headers.insert("host".into(), "127.0.0.1:8090".into());
+    cross.headers.insert("origin".into(), "https://evil.example".into());
+    let r = api::dispatch(&st, &cross);
+    assert_eq!(r.status, 403, "跨站写请求必须被同源校验挡下: {}", r.body);
+    assert!(r.body.contains("同源"));
+    let mut same = cross.clone();
+    same.headers.insert("origin".into(), "http://127.0.0.1:8090".into());
+    let r2 = api::dispatch(&st, &same);
+    assert_eq!(r2.status, 501, "同源写请求应进入业务路由（501 为骨架边界）: {}", r2.body);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_schema_field_keys_match_config_schema_exactly() {
+    let st = api_state("keys");
+    let r = api::dispatch(&st, &api_req("GET", "/api/config"));
+    let seg = r.body.split("\"fields\":[").nth(1).unwrap().split("],\"layers\"").next().unwrap();
+    let mut got: Vec<&str> = seg.split("\"key\":").skip(1)
+        .map(|s| s.split('"').nth(1).unwrap()).collect();
+    got.sort_unstable();
+    let mut want: Vec<&str> = crate::config::CONFIG_SCHEMA.iter().map(|f| f.key).collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "UI 表单字段必须与 CONFIG_SCHEMA 完全同源（防漂移）");
+    fs::remove_dir_all(&st.root).unwrap();
+}

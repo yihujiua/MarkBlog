@@ -16,16 +16,16 @@ if command -v rustup >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep
   CARGO=(cargo +stable-x86_64-pc-windows-gnu)
 fi
 
-echo "[1/4] cargo test"
+echo "[1/5] cargo test"
 "${CARGO[@]}" test
 
-echo "[2/4] build -> dist/"
+echo "[2/5] build -> dist/"
 "${CARGO[@]}" run --quiet -- build --base-url "$BASE" --json > build-report.json
 
-echo "[3/4] verify dist/"
+echo "[3/5] verify dist/"
 "${CARGO[@]}" run --quiet -- verify --base-url "$BASE" > verify-report.json
 
-echo "[4/4] assert identity"
+echo "[4/5] assert identity"
 python - <<'PY'
 import json
 b = json.load(open('build-report.json'))
@@ -33,6 +33,44 @@ v = json.load(open('verify-report.json'))
 assert v['ok'], v['issues']
 assert b['digest'] == v['digest'], (b['digest'], v['digest'])
 print('digest:', v['digest'], '| files:', v['files'], '| links:', v['links'])
+PY
+
+echo "[5/5] assert control-plane isolation"
+python - <<'PY'
+from pathlib import Path
+import re
+root = Path('.')
+assets = ['index.html', 'style.css', 'app.js', 'api.js', 'views.js']
+for a in assets:
+    assert (root / 'control' / a).is_file(), '控制面资产缺失: control/' + a
+texts = {a: (root / 'control' / a).read_text(encoding='utf-8') for a in assets}
+src = '\n'.join(texts.values())
+
+# A2/A3/G6：零 node 构建链、零 CDN 外链（SVG 命名空间不算外链）
+assert not (root / 'package.json').exists(), '控制面不得引入 node 工具链'
+assert 'node_modules' not in src
+for pat in [r'<script[^>]+src=["\']https?://', r'<link[^>]+href=["\']https?://',
+            r'@import\s+url\(["\']?https?://', r'from\s+["\']https?://']:
+    assert not re.search(pat, src, re.I), '控制面出现外部依赖: ' + pat
+
+# 防漂移门禁：前端不硬编码配置字段清单，字段一律由 /api/config 的 schema 派生（A2/G2/G4）
+cfg = (root / 'src/config.rs').read_text(encoding='utf-8')
+seg = cfg.split('CONFIG_SCHEMA:')[1].split('];')[0]
+keys = re.findall(r'ConfigField\s*\{\s*key\s*:\s*"([^"]+)"', seg)
+assert keys, 'CONFIG_SCHEMA 未解析到字段'
+for k in keys:
+    assert ('"' + k + '"') not in texts['views.js'] and ("'" + k + "'") not in texts['views.js'], \
+        '前端硬编码了配置字段，schema 会漂移: ' + k
+
+# A9/R3：产物面零控制面代码
+dist = root / 'dist'
+assert dist.is_dir()
+for f in dist.rglob('*'):
+    if f.is_file():
+        assert f.name not in ('app.js', 'api.js', 'views.js', 'control'), '产物含控制面资产: ' + str(f)
+        t = f.read_text(encoding='utf-8', errors='ignore')
+        assert 'markblog 控制面' not in t and 'src="/app.js"' not in t, '产物混入控制面代码: ' + str(f)
+print('control assets:', len(assets), '| schema fields:', len(keys), '| dist clean')
 PY
 
 echo "CI OK"

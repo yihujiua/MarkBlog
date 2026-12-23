@@ -19,13 +19,24 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 pub const API_VERSION: &str = "0.2.0-m1";
 const TASK_DIR: &str = ".markblog-tasks";
+
+/// 控制面前端资产目录（L3）。只由 `markblog api` 服务，**永不复制进产物目录**（A9）。
+/// 原生 ES modules + CSS 变量，无 node/npm 构建步骤（A2 / A3 / G6）。
+pub const CONTROL_DIR: &str = "control";
+const ASSET_WHITELIST: &[(&str, &str)] = &[
+    ("index.html", "text/html; charset=utf-8"),
+    ("style.css", "text/css; charset=utf-8"),
+    ("app.js", "text/javascript; charset=utf-8"),
+    ("api.js", "text/javascript; charset=utf-8"),
+    ("views.js", "text/javascript; charset=utf-8"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
@@ -148,6 +159,7 @@ pub fn status_line(code: u16) -> &'static str {
         202 => "202 Accepted",
         400 => "400 Bad Request",
         401 => "401 Unauthorized",
+        403 => "403 Forbidden",
         404 => "404 Not Found",
         405 => "405 Method Not Allowed",
         409 => "409 Conflict",
@@ -161,9 +173,24 @@ fn is_loopback(bind: &str) -> bool {
     matches!(bind, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
+/// 写操作的同源校验（§4.6）：浏览器 fetch 会带 Origin，跨站伪造请求在此被挡下。
+/// 无 Origin 的 curl/CLI 请求不受影响——它们本来也不受浏览器 CSRF 模型约束。
+/// CSRF token 属"随表单下发"的表单层；控制面前端没有 HTML 表单（全是 fetch），
+/// 故用 Origin 同源校验兜底，且不与授权用的单 token 混为一个概念。
+fn same_origin(req: &Request) -> bool {
+    let Some(origin) = req.headers.get("origin") else { return true };
+    if origin == "null" { return false }
+    let bare = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")).unwrap_or(origin);
+    let host = req.headers.get("host").map(|s| s.as_str()).unwrap_or("");
+    bare == host
+}
+
 /// 自托管档的写操作鉴权：单 token，来自环境变量，不落仓库与 UI 表单（§5.6 / N7）。
-/// 单机档绑定 loopback，无需鉴权。CSRF token 属表单层，M1 无 HTML 表单，故不在此处。
+/// 单机档绑定 loopback，无需 token，但同源校验对两档都生效。
 fn authorize(state: &ApiState, req: &Request) -> Option<Response> {
+    if !same_origin(req) {
+        return Some(err(403, "跨站写请求被拒绝：Origin 与 Host 不一致（§4.6 同源校验）"));
+    }
     if is_loopback(&state.bind) {
         return None;
     }
@@ -267,14 +294,15 @@ fn task_list_json(state: &ApiState) -> String {
     format!("{{\"tasks\":[{}]}}", items.join(","))
 }
 
-fn status_data(state: &ApiState, digest: &str, issues: &[String], warnings: &[String]) -> String {
+fn status_data(state: &ApiState, digest: &str, issues: &[String], warnings: &[String],
+               files: usize, links: usize) -> String {
     let recent = {
         let g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
         g.list.last().map(|t| t.to_json()).unwrap_or_else(|| "null".into())
     };
     format!(
-        "{{\"version\":{},\"digest\":{},\"config_layers\":6,\"winner\":{},\"recent_build\":{},\"issues\":{},\"warnings\":{}}}",
-        json_str(API_VERSION), json_str(digest), json_str("ui-overrides.json"), recent,
+        "{{\"version\":{},\"digest\":{},\"files\":{},\"links\":{},\"config_layers\":6,\"winner\":{},\"recent_build\":{},\"issues\":{},\"warnings\":{}}}",
+        json_str(API_VERSION), json_str(digest), files, links, json_str("ui-overrides.json"), recent,
         arr(issues), arr(warnings)
     )
 }
@@ -356,7 +384,32 @@ fn extensions_data() -> String {
 }
 
 fn not_yet(what: &str) -> Response {
-    err(501, &format!("{} 尚在本里程碑之后的版本落地；当前为 v0.2.0 后端骨架（只读契约）", what))
+    err(501, &format!("{} 尚在本里程碑之后的版本落地；当前为 v0.2.0 控制面（只读契约）", what))
+}
+
+/// 控制面前端资产：白名单 + `Component::Normal` + canonicalize 双保险（§4.6 防穿越）。
+/// `index.html` 由 Rust 后端注入版本与部署档位占位符（§4.5 "Rust 后端渲染 HTML 骨架"），
+/// 其余按字节直出。这些资产属于 L3，既不经过 `template::fill`，也不参与 digest。
+pub fn control_asset(root: &Path, url_path: &str, bind: &str) -> Option<(Vec<u8>, &'static str)> {
+    let decoded = percent_decode(url_path);
+    if decoded.contains('\0') || decoded.contains('\\') { return None }
+    let mut rel = decoded.trim_start_matches('/').to_string();
+    if rel.is_empty() || rel.ends_with('/') { rel.push_str("index.html"); }
+    for c in Path::new(&rel).components() {
+        if !matches!(c, Component::Normal(_)) { return None }
+    }
+    let (_, ctype) = ASSET_WHITELIST.iter().find(|(n, _)| *n == rel.as_str())?;
+    let base = fs::canonicalize(root.join(CONTROL_DIR)).ok()?;
+    let file = fs::canonicalize(base.join(&rel)).ok()?;
+    if !file.starts_with(&base) || !file.is_file() { return None }
+    let mut bytes = fs::read(&file).ok()?;
+    if rel == "index.html" {
+        let html = String::from_utf8_lossy(&bytes)
+            .replace("{{version}}", API_VERSION)
+            .replace("{{mode}}", if is_loopback(bind) { "本机档" } else { "自托管档" });
+        bytes = html.into_bytes();
+    }
+    Some((bytes, *ctype))
 }
 
 /// 纯函数式的路由分发：不碰网络，便于 §8.1 的 API 契约测试直接断言 JSON 结构。
@@ -374,11 +427,12 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
             match verify::check(&dist_dir(&state.root), cfg.base(), false) {
                 Ok(vr) => Response {
                     status: 200,
-                    body: envelope(vr.ok(), &status_data(state, &vr.digest, &vr.issues, &vr.warnings), &vr.issues, &vr.warnings),
+                    body: envelope(vr.ok(), &status_data(state, &vr.digest, &vr.issues, &vr.warnings,
+                        vr.files, vr.links), &vr.issues, &vr.warnings),
                 },
                 Err(e) => Response {
                     status: 200,
-                    body: envelope(false, &status_data(state, "", &[e.clone()], &[]), &[e], &[]),
+                    body: envelope(false, &status_data(state, "", &[e.clone()], &[], 0, 0), &[e], &[]),
                 },
             }
         };
@@ -541,9 +595,24 @@ fn handle_conn(mut stream: TcpStream, state: &Arc<ApiState>) {
     let mut buf = [0u8; 16384];
     let n = match stream.read(&mut buf) { Ok(n) => n, Err(_) => return };
     let req = parse_request(&String::from_utf8_lossy(&buf[..n]));
-    let resp = dispatch(state, &req);
-    respond(&mut stream, status_line(resp.status), "application/json; charset=utf-8",
-        resp.body.as_bytes(), req.method == "HEAD");
+    let head_only = req.method == "HEAD";
+    let is_api = req.path == "/api" || req.path.starts_with("/api/");
+    // 静态资产只在 GET/HEAD 分流；/api/* 一律走纯函数 dispatch，契约测试不受影响。
+    let (status, ctype, body): (&str, &str, Vec<u8>) =
+        if !is_api && matches!(req.method.as_str(), "GET" | "HEAD") {
+            match control_asset(&state.root, &req.path, &state.bind) {
+                Some((bytes, ct)) => (status_line(200), ct, bytes),
+                None => (
+                    status_line(404),
+                    "application/json; charset=utf-8",
+                    envelope(false, "null", &[format!("控制面资产不存在: {}", req.path)], &[]).into_bytes(),
+                ),
+            }
+        } else {
+            let resp = dispatch(state, &req);
+            (status_line(resp.status), "application/json; charset=utf-8", resp.body.into_bytes())
+        };
+    respond(&mut stream, status, ctype, &body, head_only);
 }
 
 pub fn serve_api(root: &Path, port: u16, bind: &str) -> Result<(), String> {
@@ -556,6 +625,8 @@ pub fn serve_api(root: &Path, port: u16, bind: &str) -> Result<(), String> {
         .map_err(|e| format!("无法监听 {}:{}: {}", bind, port, e))?;
     let actual = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     println!("  -> 控制面 API http://{}:{}/api/status", bind, actual);
+    println!("  -> 控制面 UI  http://{}:{}/（{} · 五页 · 零 node 工具链）", bind, actual,
+        if is_loopback(bind) { "本机档" } else { "自托管档" });
     println!("  -> 日志流：轮询 GET /api/builds/:id?since=<offset>（终态后停止）");
     println!("  -> 状态仅在控制面；产物目录不含后端代码（A9）");
     println!("  -> Ctrl+C 停止\n");

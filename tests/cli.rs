@@ -27,7 +27,7 @@ fn copy_dir(src: &Path, dst: &Path) {
 fn setup(tag: &str) -> PathBuf {
     let p = sandbox(tag);
     let r = project_root();
-    for d in ["templates", "static", "posts", "i18n", "themes"] {
+    for d in ["templates", "static", "posts", "i18n", "themes", "control"] {
         copy_dir(&r.join(d), &p.join(d));
     }
     fs::copy(r.join("blog.toml"), p.join("blog.toml")).unwrap();
@@ -274,5 +274,68 @@ fn api_server_wire_contract_and_shared_digest() {
 
     let _ = child.kill();
     let _ = child.wait();
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// §4.5 / A3 / A9：控制面前端由 api 服务以原生 ES modules 直出，
+/// 且 /api/* 仍走统一 JSON 响应；路径穿越被拒。
+#[test]
+fn api_server_serves_control_plane_ui() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let p = setup("api-ui");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .args(["api", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
+        .split('/').next().unwrap().parse().unwrap();
+
+    let home = http_raw(port, "GET", "/", "");
+    assert!(home.starts_with("HTTP/1.1 200 OK"), "{}", home);
+    assert!(home.contains("text/html; charset=utf-8"), "{}", home);
+    assert!(home.contains("<!DOCTYPE html>") && home.contains("type=\"module\""), "{}", home);
+    assert!(!home.contains("{{version}}") && !home.contains("{{mode}}"), "占位符必须已注入: {}", home);
+
+    let app = http_raw(port, "GET", "/app.js", "");
+    assert!(app.starts_with("HTTP/1.1 200 OK") && app.contains("text/javascript"), "{}", app);
+    assert!(app.contains("import "), "应为原生 ES modules: {}", app);
+
+    let api = http_raw(port, "GET", "/api/status", "");
+    assert!(api.contains("application/json") && api.contains("\"ok\":"), "API 仍为 JSON: {}", api);
+    let bad = http_raw(port, "GET", "/../Cargo.toml", "");
+    assert!(bad.starts_with("HTTP/1.1 404") && bad.contains("\"ok\":false"), "{}", bad);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// A9 / R3：控制面资产绝不进入产物目录。这是"状态不扩散到产物面"的可执行断言。
+#[test]
+fn control_assets_never_enter_dist() {
+    fn walk(d: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in fs::read_dir(d).unwrap().flatten() {
+            if e.path().is_dir() { walk(&e.path(), out); } else { out.push(e.path()); }
+        }
+    }
+    let p = setup("ui-dist");
+    let b = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
+    let mut files = Vec::new();
+    walk(&p.join("dist"), &mut files);
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        assert!(!matches!(name.as_str(), "app.js" | "api.js" | "views.js" | "control" | "index.js"),
+            "产物内出现控制面资产: {:?}", f);
+        let text = fs::read_to_string(f).unwrap_or_default();
+        assert!(!text.contains("markblog 控制面") && !text.contains("src=\"/app.js\""),
+            "产物内混入控制面代码: {:?}", f);
+    }
     fs::remove_dir_all(&p).unwrap();
 }
