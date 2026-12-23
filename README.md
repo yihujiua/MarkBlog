@@ -95,7 +95,8 @@ cargo +stable-x86_64-pc-windows-gnu build
 
 ## 项目治理
 
-- [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md)：项目计划书（架构边界、资产盘点、里程碑、版本控制策略、风险登记册、验收口径）。
+- [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md)：**现行产品计划书**（一等规格立项稿）：控制面/产物面分离的四层架构、可扩展体系 E1–E8、schema 驱动配置 UI、后端 API、版本路线 v0.2.0→v1.0.0、决策点与风险登记册。
+- [docs/archive/PROJECT_PLAN_markblog_v0.1.md](docs/archive/PROJECT_PLAN_markblog_v0.1.md)：`v0.1.0` 代码资产盘点与当时治理规则，**已单独归档**，不是产品路线依据。
 - [CHANGELOG.md](CHANGELOG.md)：版本历史与每版验证基线；版本号以 `Cargo.toml` 为唯一事实来源，tag 为 `v<version>` 附注 tag。
 - `bash scripts/release.sh`：发布门禁（版本一致性 + 工作区干净 + CI 通过）；加 `--tag` 才创建 tag，不 push、不部署。
 - 提交规范：`<type>: <祈使句>`，`type` ∈ feat/fix/refactor/test/docs/chore/ci；`main` 始终可发布，发布用 tag 标识。
