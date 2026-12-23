@@ -40,6 +40,29 @@ const ASSET_WHITELIST: &[(&str, &str)] = &[
     ("views.js", "text/javascript; charset=utf-8"),
 ];
 
+/// 预览产物目录（L3 控制面的只读出口，不是 L4 上线产物）。
+/// 由「预览 → preview/」构建，含草稿、base_url 指向 `/preview`；**永不写进 dist/**（R3/A9）。
+pub const PREVIEW_DIR: &str = "preview";
+pub const PREVIEW_PATH: &str = "/preview";
+/// 预览产物的 MIME 由扩展名白名单决定；未知类型一律不直出，避免把源文件当静态资源暴露。
+const PREVIEW_TYPES: &[(&str, &str)] = &[
+    ("html", "text/html; charset=utf-8"),
+    ("css", "text/css; charset=utf-8"),
+    ("js", "text/javascript; charset=utf-8"),
+    ("json", "application/json; charset=utf-8"),
+    ("xml", "application/xml; charset=utf-8"),
+    ("txt", "text/plain; charset=utf-8"),
+    ("svg", "image/svg+xml"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("ico", "image/x-icon"),
+    ("woff2", "font/woff2"),
+    ("woff", "font/woff"),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
     Queued,
@@ -281,6 +304,9 @@ fn run_build(state: &Arc<ApiState>, id: &str) {
             append_log(state, id, &format!("verify ok:true  issues=0  warnings={}", rep.warnings.len()));
             append_log(state, id, &format!("digest: {}", rep.digest));
             append_log(state, id, "原子提交 staging -> 产物目录完成");
+            if name == PREVIEW_DIR {
+                append_log(state, id, &format!("预览就绪: {}/ 已只读直出（含草稿，不写 dist/）", PREVIEW_PATH));
+            }
             set_state(state, id, TaskState::Succeeded, Some(rep.digest), None);
         }
         Err(e) => {
@@ -414,6 +440,29 @@ pub fn control_asset(root: &Path, url_path: &str, bind: &str) -> Option<(Vec<u8>
     Some((bytes, *ctype))
 }
 
+/// 预览产物只读直出：`/preview/...` → `preview/...`。
+/// 与控制面资产同构的防穿越三保险：`Component::Normal` 白名单 + canonicalize 前缀校验 +
+/// 扩展名 MIME 白名单。仅 GET/HEAD 分流（见 `handle_conn`），写操作仍由 `dispatch` 统一处理。
+/// 预览构建把 `base_url` 设为 `<origin>/preview`，因此产物内站内链接自带 `/preview` 前缀，
+/// 直出后不会指向控制面根路径（复用 `Config::base_path()` 的子路径部署语义）。
+pub fn preview_asset(root: &Path, url_path: &str) -> Option<(Vec<u8>, &'static str)> {
+    let p = url_path.trim_start_matches('/');
+    let rest = p.strip_prefix(PREVIEW_DIR)?;
+    if !rest.is_empty() && !rest.starts_with('/') { return None }
+    let mut rel = rest.trim_start_matches('/').to_string();
+    if rel.is_empty() || rel.ends_with('/') { rel.push_str("index.html"); }
+    if rel.contains('\0') || rel.contains('\\') { return None }
+    for c in Path::new(&rel).components() {
+        if !matches!(c, Component::Normal(_)) { return None }
+    }
+    let ext = Path::new(&rel).extension().and_then(|s| s.to_str())?.to_ascii_lowercase();
+    let (_, ctype) = PREVIEW_TYPES.iter().find(|(e, _)| *e == ext)?;
+    let base = fs::canonicalize(root.join(PREVIEW_DIR)).ok()?;
+    let file = fs::canonicalize(base.join(&rel)).ok()?;
+    if !file.starts_with(&base) || !file.is_file() { return None }
+    Some((fs::read(&file).ok()?, *ctype))
+}
+
 /// 纯函数式的路由分发：不碰网络，便于 §8.1 的 API 契约测试直接断言 JSON 结构。
 pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
     if matches!(req.method.as_str(), "POST" | "PUT" | "DELETE") {
@@ -523,10 +572,13 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
                 }
                 let since = req.query.get("since").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
                 let (lines, offset) = log_since(&t.log, since);
+                // 预览入口由后端给出，前端不重复硬编码路径（A2 同源思路）。
+                let preview_url = if t.params.get("out_dir").map(|s| s.as_str()) == Some(PREVIEW_DIR)
+                    && t.state == TaskState::Succeeded { Some(format!("{}/", PREVIEW_PATH)) } else { None };
                 let data = format!(
-                    "{{\"id\":{},\"state\":{},\"trigger\":{},\"digest\":{},\"error\":{},\"log_offset\":{},\"poll\":{},\"lines\":{}}}",
+                    "{{\"id\":{},\"state\":{},\"trigger\":{},\"digest\":{},\"error\":{},\"log_offset\":{},\"poll\":{},\"preview_url\":{},\"lines\":{}}}",
                     json_str(&t.id), json_str(t.state.as_str()), json_str(&t.trigger),
-                    opt(&t.digest), opt(&t.error), offset, !t.state.terminal(), arr(&lines)
+                    opt(&t.digest), opt(&t.error), offset, !t.state.terminal(), opt(&preview_url), arr(&lines)
                 );
                 ok(&data)
             }
@@ -592,22 +644,51 @@ pub fn parse_request(raw: &str) -> Request {
     Request { method, path: percent_decode(raw_path), query, headers, body: body.to_string() }
 }
 
+/// 单次 `read` 不保证拿到完整请求：header 与 body 可能分两个 TCP 包到达。
+/// 必须按 `Content-Length` 读够再解析，否则 POST 参数会静默丢失、退化成默认构建。
+const MAX_REQUEST: usize = 1 << 20;
+
+fn request_complete(buf: &[u8]) -> bool {
+    let head_end = match buf.windows(4).position(|w| w == b"\r\n\r\n") {
+        Some(i) => i + 4,
+        None => match buf.windows(2).position(|w| w == b"\n\n") {
+            Some(i) => i + 2,
+            None => return false,
+        },
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]);
+    let len = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        if !k.trim().eq_ignore_ascii_case("content-length") { return None }
+        v.trim().parse::<usize>().ok()
+    }).unwrap_or(0);
+    buf.len() >= head_end.saturating_add(len)
+}
+
 fn handle_conn(mut stream: TcpStream, state: &Arc<ApiState>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut buf = [0u8; 16384];
-    let n = match stream.read(&mut buf) { Ok(n) => n, Err(_) => return };
-    let req = parse_request(&String::from_utf8_lossy(&buf[..n]));
+    let mut buf: Vec<u8> = Vec::with_capacity(16384);
+    let mut tmp = [0u8; 16384];
+    loop {
+        if request_complete(&buf) || buf.len() > MAX_REQUEST { break }
+        let n = match stream.read(&mut tmp) { Ok(n) if n > 0 => n, _ => break };
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let req = parse_request(&String::from_utf8_lossy(&buf));
     let head_only = req.method == "HEAD";
     let is_api = req.path == "/api" || req.path.starts_with("/api/");
     // 静态资产只在 GET/HEAD 分流；/api/* 一律走纯函数 dispatch，契约测试不受影响。
     let (status, ctype, body): (&str, &str, Vec<u8>) =
         if !is_api && matches!(req.method.as_str(), "GET" | "HEAD") {
-            match control_asset(&state.root, &req.path, &state.bind) {
+            // 先控制面资产，再预览产物；两者都是只读 GET/HEAD 出口，互不覆盖。
+            let asset = control_asset(&state.root, &req.path, &state.bind)
+                .or_else(|| preview_asset(&state.root, &req.path));
+            match asset {
                 Some((bytes, ct)) => (status_line(200), ct, bytes),
                 None => (
                     status_line(404),
                     "application/json; charset=utf-8",
-                    envelope(false, "null", &[format!("控制面资产不存在: {}", req.path)], &[]).into_bytes(),
+                    envelope(false, "null", &[format!("控制面/预览资产不存在: {}", req.path)], &[]).into_bytes(),
                 ),
             }
         } else {
@@ -626,12 +707,20 @@ pub fn serve_api(root: &Path, port: u16, bind: &str) -> Result<(), String> {
     let listener = TcpListener::bind((bind, port))
         .map_err(|e| format!("无法监听 {}:{}: {}", bind, port, e))?;
     let actual = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-    println!("  -> 控制面 API http://{}:{}/api/status", bind, actual);
-    println!("  -> 控制面 UI  http://{}:{}/（{} · 五页 · 零 node 工具链）", bind, actual,
-        if is_loopback(bind) { "本机档" } else { "自托管档" });
-    println!("  -> 日志流：轮询 GET /api/builds/:id?since=<offset>（终态后停止）");
-    println!("  -> 状态仅在控制面；产物目录不含后端代码（A9）");
-    println!("  -> Ctrl+C 停止\n");
+    // 横幅一次性写出并忽略 stdout 错误：日志管道被关闭（如测试只读取首行、
+    // 或 stdout 被重定向后提前断开）不应让服务进程 panic、更不应 reset 正在处理的连接。
+    let banner = format!(
+        "  -> 控制面 API http://{b}:{p}/api/status\n\
+          -> 控制面 UI  http://{b}:{p}/（{mode} · 五页 · 零 node 工具链）\n\
+          -> 预览站点 http://{b}:{p}/preview/（只读直出 preview/，不进 dist）\n\
+          -> 日志流：轮询 GET /api/builds/:id?since=<offset>（终态后停止）\n\
+          -> 状态仅在控制面；产物目录不含后端代码（A9）\n\
+          -> Ctrl+C 停止\n\n",
+        b = bind, p = actual,
+        mode = if is_loopback(bind) { "本机档" } else { "自托管档" },
+    );
+    let _ = std::io::stdout().write_all(banner.as_bytes());
+    let _ = std::io::stdout().flush();
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {

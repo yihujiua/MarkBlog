@@ -341,6 +341,65 @@ fn control_assets_are_whitelisted_and_server_rendered() {
     assert!(String::from_utf8(hosted).unwrap().contains("自托管档"));
 }
 
+// ---- 预览产物只读出口：/preview/ 的 MIME 白名单与防穿越 ----
+
+#[test]
+fn preview_assets_are_whitelisted_and_traversal_safe() {
+    let root = sandbox("preview-asset");
+    let dir = root.join("preview");
+    fs::create_dir_all(dir.join("posts")).unwrap();
+    fs::create_dir_all(dir.join("static")).unwrap();
+    fs::write(dir.join("index.html"), "<h1>preview home</h1>").unwrap();
+    fs::write(dir.join("posts").join("a.html"), "<p>post a</p>").unwrap();
+    fs::write(dir.join("static").join("site.css"), "body{}").unwrap();
+    fs::write(dir.join("blog.toml"), "secret = 1").unwrap();
+    fs::write(root.join("blog.toml"), "root secret = 1").unwrap();
+
+    for (p, mime, needle) in [
+        ("/preview/", "text/html; charset=utf-8", "preview home"),
+        ("/preview", "text/html; charset=utf-8", "preview home"),
+        ("/preview/posts/a.html", "text/html; charset=utf-8", "post a"),
+        ("/preview/static/site.css", "text/css; charset=utf-8", "body{}"),
+    ] {
+        let (b, m) = api::preview_asset(&root, p).unwrap_or_else(|| panic!("{} 应可只读直出", p));
+        assert_eq!(m, mime);
+        assert!(String::from_utf8_lossy(&b).contains(needle), "{} 内容不对", p);
+    }
+    // 穿越、相似前缀、未知扩展名、越界文件一律不直出
+    for p in ["/preview/../blog.toml", "/preview/%2e%2e/blog.toml", "/preview/blog.toml",
+              "/previewx/index.html", "/preview/nope.html", "/index.html", "/preview/\\blog.toml"] {
+        assert!(api::preview_asset(&root, p).is_none(), "{} 必须被拒绝", p);
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn preview_url_is_reported_only_for_succeeded_preview_tasks() {
+    let st = api_state("preview-url");
+    let dir = st.tasks.lock().unwrap().dir.clone();
+    let mk = |id: &str, state: TaskState, out: &str| {
+        let p = dir.join(format!("{}.log", id));
+        fs::write(&p, "").unwrap();
+        let mut params = BTreeMap::new();
+        params.insert("trigger".into(), "ui".into());
+        params.insert("out_dir".into(), out.into());
+        st.tasks.lock().unwrap().list.push(Task {
+            id: id.into(), state, trigger: "ui".into(), digest: None,
+            error: None, log: p, params,
+        });
+    };
+    mk("t0001", TaskState::Succeeded, "preview");
+    mk("t0002", TaskState::Running, "preview");
+    mk("t0003", TaskState::Succeeded, "dist");
+    for (id, expect) in [("t0001", "\"/preview/\""), ("t0002", "null"), ("t0003", "null")] {
+        let r = api::dispatch(&st, &api_req("GET", &format!("/api/builds/{}", id)));
+        assert_eq!(r.status, 200);
+        assert!(r.body.contains(&format!("\"preview_url\":{}", expect)),
+            "{} 的 preview_url 应为 {}: {}", id, expect, r.body);
+    }
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
 #[test]
 fn api_status_exposes_runtime_identity() {
     let st = api_state("identity");

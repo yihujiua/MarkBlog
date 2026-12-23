@@ -70,7 +70,14 @@ for f in dist.rglob('*'):
         assert f.name not in ('app.js', 'api.js', 'views.js', 'control'), '产物含控制面资产: ' + str(f)
         t = f.read_text(encoding='utf-8', errors='ignore')
         assert 'markblog 控制面' not in t and 'src="/app.js"' not in t, '产物混入控制面代码: ' + str(f)
-print('control assets:', len(assets), '| schema fields:', len(keys), '| dist clean')
+# A15：前端预览 base_url 前缀必须与后端 PREVIEW_PATH 一致，否则直出后站内链接全坏
+api_src = (root / 'src/api.rs').read_text(encoding='utf-8')
+m = re.search(r'pub const PREVIEW_PATH:\s*&str\s*=\s*"([^"]+)"', api_src)
+assert m, 'src/api.rs 缺少 PREVIEW_PATH 常量'
+pv = m.group(1)
+assert ("location.origin + '" + pv + "'") in texts['views.js'], \
+    '前端预览 base_url 前缀与后端 PREVIEW_PATH 不一致: ' + pv
+print('control assets:', len(assets), '| schema fields:', len(keys), '| preview path:', pv, '| dist clean')
 PY
 
 # G7 第三条入口：CI 入口自身也要与 CLI/UI 共用同一 digest 定义。

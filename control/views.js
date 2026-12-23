@@ -246,18 +246,53 @@ async function build() {
     </div>
     <div class="hint"><span class="lead">动作</span>
       <span>目标目录显式可见 · preview/ 与 dist/ 隔离（R3 缓解）</span>
+      <span>预览构建成功后自动弹出预览；base_url 指向 /preview 保证站内链接一致</span>
       <span class="actions">
         <button class="btn btn-primary" id="b-run" type="button">触发构建 → dist/</button>
         <button class="btn btn-secondary" id="b-preview" type="button">预览 → preview/</button>
         <button class="btn btn-secondary" id="b-publish" type="button">发布 → dist/</button>
+        <button class="btn btn-ghost" id="b-reopen" type="button" hidden>重新打开预览</button>
         <button class="btn btn-ghost" id="b-cancel" type="button">取消（仅 queued）</button>
       </span></div>
     <div class="card"><h2 class="card-title">任务队列 · 串行化</h2>${queue}
-      <div class="note info">取消仅作用于 queued；进入原子提交后返回 409，不留中间态（N6）</div></div>`;
+      <div class="note info">取消仅作用于 queued；进入原子提交后返回 409，不留中间态（N6）</div></div>
+    <div class="modal-mask" id="b-modal" tabindex="-1" role="dialog" aria-modal="true" aria-label="站点预览" hidden>
+      <div class="modal">
+        <div class="modal-head">
+          <div><div class="modal-title">站点预览</div>
+            <div class="modal-sub mono">/preview/ · 含草稿 · 本地 base_url · 只读直出，不写 dist/</div></div>
+          <div class="actions">
+            <a class="btn btn-secondary" id="b-open" href="/preview/" target="_blank" rel="noopener">新窗口打开</a>
+            <button class="btn btn-ghost" id="b-close" type="button">关闭</button>
+          </div>
+        </div>
+        <iframe class="modal-frame" id="b-frame" title="站点预览" src="about:blank"></iframe>
+      </div>
+    </div>`;
   return { html, mount: () => {
     let timer = null, activeId = null, offset = 0;
+    let previewPending = false, previewUrl = null;
     const log = document.getElementById('b-log');
     const bar = document.getElementById('b-taskbar');
+    const modal = document.getElementById('b-modal');
+    const frame = document.getElementById('b-frame');
+    const reopen = document.getElementById('b-reopen');
+    // 弹层内嵌 iframe 直出 /preview/：不依赖 window.open，不会被弹窗拦截器吞掉；
+    // 同时保留「新窗口打开」作为退出弹层后的完整浏览入口。
+    const openPreview = url => {
+      previewUrl = url;
+      frame.src = url + '?t=' + Date.now();
+      document.getElementById('b-open').href = url;
+      modal.hidden = false;
+      modal.focus();
+      reopen.hidden = false;
+      toast('预览已弹出 · ' + url, 'ok');
+    };
+    const closePreview = () => { modal.hidden = true; frame.src = 'about:blank'; };
+    document.getElementById('b-close').addEventListener('click', closePreview);
+    modal.addEventListener('click', e => { if (e.target === modal) closePreview(); });
+    modal.addEventListener('keydown', e => { if (e.key === 'Escape') closePreview(); });
+    reopen.addEventListener('click', () => { if (previewUrl) openPreview(previewUrl); });
     const append = lines => {
       for (const l of lines) { const div = document.createElement('div'); div.textContent = l; log.appendChild(div); }
       log.scrollTop = log.scrollHeight;
@@ -279,18 +314,29 @@ async function build() {
       append(d.lines || []);
       setBar({ id: d.id, state: d.state, trigger: d.trigger, digest: d.digest, poll: d.poll });
       if (d.poll) timer = setTimeout(poll, POLL_MS);
-      else { stop(); activeId = null; }
+      else {
+        stop(); activeId = null;
+        // 预览 URL 由后端在任务成功后给出；前端只负责弹出，不重复推导路径。
+        if (d.preview_url && d.state === 'succeeded') openPreview(d.preview_url);
+        else if (previewPending && d.state !== 'succeeded') append(['预览构建未成功，不弹出预览']);
+        previewPending = false;
+      }
     };
     const start = async body => {
       const r2 = await call('POST', '/api/builds', body);
-      if (!report(r2, '构建任务已触发')) return;
+      if (!report(r2, '构建任务已触发')) { previewPending = false; return; }
       stop(); log.textContent = ''; offset = 0; activeId = r2.data.id;
       append([`${r2.data.id}  ${r2.data.state}  trigger ${body.trigger || 'ui'}  目标 ${body.out_dir || 'dist'}/`]);
       setBar({ id: r2.data.id, state: r2.data.state, trigger: body.trigger, digest: null, poll: true });
       timer = setTimeout(poll, 300);
     };
     document.getElementById('b-run').addEventListener('click', () => start({ trigger: 'ui', out_dir: 'dist' }));
-    document.getElementById('b-preview').addEventListener('click', () => start({ trigger: 'ui', out_dir: 'preview', drafts: true }));
+    document.getElementById('b-preview').addEventListener('click', () => {
+      previewPending = true;
+      // base_url 指向控制面自身的 /preview，令 base_path=/preview，
+      // 产物内站内链接自带前缀，直出后不会跳回控制面根（复用子路径部署语义）。
+      start({ trigger: 'ui', out_dir: 'preview', drafts: true, base_url: location.origin + '/preview' });
+    });
     document.getElementById('b-publish').addEventListener('click', async () => {
       const r2 = await call('POST', '/api/publish', { target: 'dist' });
       report(r2, '发布完成（已通过 verify + digest 断言）');

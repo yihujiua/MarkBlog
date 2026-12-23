@@ -243,7 +243,10 @@ fn api_server_wire_contract_and_shared_digest() {
         .spawn()
         .unwrap();
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    // 保留 stdout 句柄到进程结束：临时 BufReader 会在语句末 drop 并关闭管道，
+    // 服务后续打印横幅时就会撞上"管道正在被关闭"，进而 reset 正在处理的连接。
+    let mut banner_out = BufReader::new(child.stdout.take().unwrap());
+    banner_out.read_line(&mut line).unwrap();
     let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
         .split('/').next().unwrap().parse().unwrap();
 
@@ -292,7 +295,10 @@ fn api_server_serves_control_plane_ui() {
         .spawn()
         .unwrap();
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    // 保留 stdout 句柄到进程结束：临时 BufReader 会在语句末 drop 并关闭管道，
+    // 服务后续打印横幅时就会撞上"管道正在被关闭"，进而 reset 正在处理的连接。
+    let mut banner_out = BufReader::new(child.stdout.take().unwrap());
+    banner_out.read_line(&mut line).unwrap();
     let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
         .split('/').next().unwrap().parse().unwrap();
 
@@ -337,5 +343,117 @@ fn control_assets_never_enter_dist() {
         assert!(!text.contains("markblog 控制面") && !text.contains("src=\"/app.js\""),
             "产物内混入控制面代码: {:?}", f);
     }
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// 「预览 → preview/」弹出链路：预览产物必须有真实 HTTP 出口，
+/// 站内链接与 /preview 前缀一致，且出口只读、防穿越（R3/A9）。
+#[test]
+fn preview_popup_serves_generated_site_over_http() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let p = setup("preview-pop");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .args(["api", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn().unwrap();
+    let mut line = String::new();
+    // 保留 stdout 句柄到进程结束：临时 BufReader 会在语句末 drop 并关闭管道，
+    // 服务后续打印横幅时就会撞上"管道正在被关闭"，进而 reset 正在处理的连接。
+    let mut banner_out = BufReader::new(child.stdout.take().unwrap());
+    banner_out.read_line(&mut line).unwrap();
+    let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
+        .split('/').next().unwrap().parse().unwrap();
+    // 与控制面同源的 base_url，令 base_path=/preview（与前端 location.origin + '/preview' 一致）
+    let base = format!("http://127.0.0.1:{}/preview", port);
+    let b = run(&p, &["build", "--base-url", &base, "--out-dir", "preview", "--drafts"]);
+    assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
+    let index = fs::read_to_string(p.join("preview/index.html")).unwrap();
+    assert!(index.contains("/preview/"), "预览产物站内链接必须带 base_path 前缀");
+
+    let home = http_raw(port, "GET", "/preview/", "");
+    assert!(home.starts_with("HTTP/1.1 200 OK") && home.contains("text/html; charset=utf-8"), "{}", home);
+    assert!(home.contains("<!DOCTYPE html>"), "应直出真实站点首页: {}", home);
+    assert!(home.contains("/preview/"), "首页链接应指向 /preview/: {}", home);
+
+    let css = http_raw(port, "GET", "/preview/static/style.css", "");
+    assert!(css.starts_with("HTTP/1.1 200 OK") && css.contains("text/css"), "{}", css);
+
+    for bad in ["/preview/../blog.toml", "/preview/nope.html", "/previewx/index.html"] {
+        let r = http_raw(port, "GET", bad, "");
+        assert!(r.starts_with("HTTP/1.1 404"), "{} 应被拒绝: {}", bad, r);
+    }
+    // 预览出口只读：写方法不因静态路由被放行
+    let post = http_raw(port, "POST", "/preview/index.html", "");
+    assert!(post.starts_with("HTTP/1.1 404") || post.starts_with("HTTP/1.1 405"),
+        "预览出口必须只读: {}", post);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// header 与 body 分两个 TCP 包到达时，POST 参数不得静默丢失。
+/// 回归：旧版 handle_conn 只做一次 read，预览请求会退化成"默认参数构建到 dist/"。
+#[test]
+fn split_post_keeps_preview_params_and_never_touches_dist() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    let p = setup("split-post");
+    let cli = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(cli.status.success());
+    let before = field(&String::from_utf8_lossy(&cli.stdout), "digest").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .args(["api", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn().unwrap();
+    let mut line = String::new();
+    let mut banner_out = BufReader::new(child.stdout.take().unwrap());
+    banner_out.read_line(&mut line).unwrap();
+    let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
+        .split('/').next().unwrap().parse().unwrap();
+
+    let body = format!(
+        "{{\"trigger\":\"ui\",\"out_dir\":\"preview\",\"drafts\":true,\"base_url\":\"http://127.0.0.1:{}/preview\"}}",
+        port);
+    let head = format!(
+        "POST /api/builds HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len());
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(head.as_bytes()).unwrap();
+    s.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(40)); // 强制 header / body 分包
+    s.write_all(body.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    let out = String::from_utf8_lossy(&raw).into_owned();
+    assert!(out.starts_with("HTTP/1.1 202"), "分包 POST 应成功: {}", out);
+    let id = field(&out, "id").expect("应返回任务 id");
+
+    let mut done = String::new();
+    for _ in 0..40 {
+        done = http_raw(port, "GET", &format!("/api/builds/{}?since=0", id), "");
+        if done.contains("\"state\":\"succeeded\"") || done.contains("\"state\":\"failed\"") { break }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(done.contains("\"state\":\"succeeded\""), "预览任务应成功: {}", done);
+    assert!(done.contains("\"preview_url\":\"/preview/\""), "终态须给出预览入口: {}", done);
+    assert!(p.join("preview/index.html").is_file(), "预览产物应落在 preview/");
+    let idx = fs::read_to_string(p.join("preview/index.html")).unwrap();
+    assert!(idx.contains("/preview/"), "预览产物链接须带 base_path 前缀");
+
+    let manifest = fs::read_to_string(p.join("dist/manifest.json")).unwrap();
+    assert!(manifest.contains(&before), "分包 POST 不得污染 dist/: {}", manifest);
+
+    let _ = child.kill();
+    let _ = child.wait();
     fs::remove_dir_all(&p).unwrap();
 }

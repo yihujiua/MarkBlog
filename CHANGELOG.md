@@ -11,7 +11,31 @@
 
 ## [Unreleased]
 
-无待发布变更。下一版本 `v0.3.0` 对应 M2 退出条件，见 `docs/PROJECT_PLAN.md` §7.2。
+下一版本 `v0.3.0` 对应 M2 退出条件，见 `docs/PROJECT_PLAN.md` §7.2。
+
+### Added（构建与发布 · 预览弹出链路）
+
+- **预览可弹出**：点击「预览 → preview/」不再只是触发构建。构建成功后自动弹出 iframe
+  预览弹层（内嵌 `/preview/` 真实站点），提供「新窗口打开」与「重新打开预览」入口；
+  Esc / 点遮罩 / 关闭按钮均可收起。弹层走 iframe 而非 `window.open`，不受弹窗拦截影响。
+- **预览产物只读出口**：`src/api.rs` 新增 `/preview/...` → `preview/...` 只读直出，
+  扩展名 MIME 白名单 + `Component::Normal` + canonicalize 前缀三重防穿越；仅 GET/HEAD 分流，
+  写方法仍由 `dispatch` 统一处理。启动横幅列出预览入口。
+- **子路径一致性**：预览构建把 `base_url` 设为 `<origin>/preview`，令 `base_path=/preview`，
+  产物内站内链接自带前缀，直出后不会跳回控制面根（复用子路径部署语义）。
+  后端在任务成功后通过 `preview_url` 字段给出入口，前端不重复推导路径。
+- **测试**：新增 2 个单测（预览资产白名单/防穿越、`preview_url` 仅成功的预览任务才给出）
+  与 2 个 CLI 集成测试（真实 HTTP 直出预览站点、分包 POST 参数不丢且不污染 `dist`）。
+  `cargo test` **37/37**（24 单测 + 13 CLI）；`scripts/ci.sh` 6 步全绿。
+
+### Fixed
+
+- **`handle_conn` 单次 `read` 丢 POST body**：header 与 body 分两个 TCP 包到达时参数会静默
+  丢失，预览请求退化成"默认参数构建到 dist/"并污染上线态产物。改为按 `Content-Length`
+  循环读够再解析（1 MB 上限），并加分包回归测试。
+- **stdout 管道关闭导致服务 panic**：启动横幅改为一次性写出并忽略写入错误；日志管道被
+  提前关闭（如测试只读取首行）不再让服务进程 panic、reset 正在处理的连接。测试夹具同步
+  保留 stdout 句柄到进程结束。
 
 ## [0.2.0] - 2026-12-23
 
