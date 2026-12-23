@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Unit + CLI tests
+        run: cargo test
+
+      # 构建出"部署候选"：base_url 必须是真实线上地址，否则严格校验会挡住
+      - name: Build deploy candidate
+        run: cargo run -- build --base-url https://example.com --json | tee build-report.json
+
+      # 部署前对"即将上传的那份目录"再跑一次，防的是产物身份断链
+      - name: Verify the exact directory to be uploaded
+        run: cargo run -- verify --base-url https://example.com | tee verify-report.json
+
+      - name: Assert build and verify point to the same content
+        run: |
+          python3 - <<'PY'
+          import json
+          b = json.load(open('build-report.json'))
+          v = json.load(open('verify-report.json'))
+          assert v['ok'], v['issues']
+          assert b['digest'] == v['digest'], (b['digest'], v['digest'])
+          print('digest:', v['digest'], '| files:', v['files'])
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

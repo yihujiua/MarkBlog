@@ -1,0 +1,49 @@
+# Changelog
+
+本项目遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/) 与 Keep a Changelog 格式。
+版本号以 `Cargo.toml` 的 `version` 为唯一事实来源，发布 tag 必须为 `v<version>`（附注 tag），
+且 `CHANGELOG.md` 中存在同名小节。三者一致性由 `scripts/release.sh` 强制检查。
+
+当前处于 `0.x`：CLI 参数、`blog.toml` 字段与产物结构仍可能调整，调整时按 SemVer 规则递增次版本号，
+并在本文件 `Changed` / `Removed` 中显式记录。晋升 `1.0.0` 的条件见 `docs/PROJECT_PLAN.md` §7.3。
+
+---
+
+## [0.1.0] - 2026-12-23
+
+首个受控基线（tag `v0.1.0`）。此前所有迭代无版本控制，本版本把已验证的资产一次性纳入历史。
+
+### Added
+
+- **三层无状态架构**：内容层（Markdown + `+++` TOML frontmatter）、构建层（纯函数，计算/提交分离）、服务层（`std::net` 只读静态文件）。
+- **命令**：`new` / `build` / `serve` / `verify` / `clean`；`build` 支持 `--drafts`、`--base-url`、`--out-dir`、`--no-incremental`、`--json`。
+- **发布门禁**：产物先内存计算 → 写 staging → `verify::check` → 原子提交；校验不过目标目录一个字节不动。提交序列含崩溃恢复，进程在中间态被杀时下次先恢复备份。
+- **构建指纹**：`util.rs` 手写 SHA-256；`digest` 为除 `manifest.json` 外全部产物按相对路径排序后的哈希，`build` 与 `verify` 输出同值，`manifest.json` 记录该值。
+- **增量构建**：整次构建粒度的输入指纹缓存（mtime+len、配置、模板/i18n 内容指纹、二进制 mtime），命中时近零成本短路。
+- **内容能力**：表格、脚注、任务列表、删除线、标题属性、代码块；标签聚合页、归档页、首页分页（窗口化导航）、RSS 2.0、sitemap、`404.html`、`robots.txt`、构建期全文搜索索引与纯前端搜索。
+- **主题与 i18n**：`themes/<name>/` 逐文件回退（示例 `compact`），`i18n/<lang>.toml`（`zh-CN` / `en`）。
+- **工程化**：`.github/workflows/ci.yml`、`scripts/ci.sh`、`README.md`、`src/tests.rs` + `tests/cli.rs` 共 18 个测试。
+
+### Fixed
+
+- `commit()` 崩溃恢复窗口会删掉唯一旧产物的问题。
+- `verify` 默认放行本地地址产物，导致 CI 可能放行死链站点；改为默认严格模式。
+- RSS `<pubDate>` 不符合 RFC 822；改为 `Tue, 22 Dec 2026 00:00:00 GMT` 形式。
+- `template::fill` 静默忽略缺失变量；改为严格报错（避免启发式扫描产物带来的 `{{key}}` 误报）。
+- `new` 用 UTC 日历日导致东八区凌晨生成前一天日期；引入 `blog.toml` 的 `utc_offset`。
+- 子路径部署（如 `https://user.github.io/blog`）整站链接指向根路径导致 404；引入 `base_path` 注入所有模板、生成片段与搜索脚本，`verify` 拦截漏前缀链接。
+- `serve` 覆写 `dist/` 导致预览态与上线态混淆；预览改写入 `preview/`，请求锁收窄，405 判定前移。
+- 正文合法出现 `localhost` 被误判为配置残留；检查收窄到 `rss.xml` / `sitemap.xml` / `robots.txt` 三个生成产物。
+- `"Untitled"` 哨兵值、robots 控制字符、分页链接数 O(N²) 增长等收尾瑕疵。
+
+### Security / Known limitations
+
+- `pulldown-cmark` 默认放行原始 HTML，多作者场景存在 XSS 面；单人博客可接受。
+- 不做数据库、在线后台、登录、async runtime、带逻辑的模板引擎（架构边界）。
+- 本地 `serve` 的 404 为内联响应体，线上静态托管使用 `dist/404.html`。
+- `preview/` 含草稿且为本地 base_url，不可作为发布产物。
+
+### 验证基线
+
+`cargo test` 18/18；`scripts/ci.sh` 全绿；上线态 `dist`：16 文件 / 106 站内链接 /
+`digest d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2`（`--base-url https://example.com`）。

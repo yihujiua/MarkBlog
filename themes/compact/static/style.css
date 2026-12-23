@@ -1,0 +1,45 @@
+/* compact 主题：覆盖默认样式，其余模板与静态资源逐文件回退到根目录 */
+:root { --fg: #1b1f23; --muted: #6a737d; --line: #e1e4e8; --accent: #0969da; --bg: #fff; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--fg); background: var(--bg);
+       font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 720px; margin: 0 auto; padding: 0 18px; }
+.compact .site-head { border-bottom: 1px solid var(--line); padding: 16px 0; }
+.compact .site-head .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.site-head .brand { font-size: 18px; font-weight: 700; color: var(--fg); }
+.site-head .tagline { color: var(--muted); font-size: 13px; }
+.site-head nav { display: flex; gap: 14px; font-size: 14px; }
+.search-box { position: relative; margin-left: auto; }
+.search-box input { width: 190px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; }
+.search-results { position: absolute; right: 0; top: 36px; width: 320px; max-height: 380px; overflow: auto;
+                  background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); z-index: 10; }
+.search-results ul { list-style: none; margin: 0; padding: 6px; }
+.search-results li { padding: 8px; border-radius: 5px; }
+.search-results li:hover { background: #f6f8fa; }
+.search-results .sr-meta { display: block; color: var(--muted); font-size: 12px; }
+main { min-height: 60vh; padding-top: 24px; }
+.page-title, .post-title { font-size: 27px; margin: 8px 0 18px; }
+.post-list { list-style: none; padding: 0; }
+.post-list li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.post-list .post-link { font-size: 18px; font-weight: 600; }
+.post-list time { color: var(--muted); font-size: 13px; margin-left: 10px; }
+.post-list p { color: var(--muted); margin: 6px 0; font-size: 14px; }
+.tags .tag, .tag-cloud .tag { color: var(--muted); font-size: 13px; margin-right: 8px; }
+.tag-cloud { line-height: 2.4; }
+.tag-lg { font-size: 16px !important; }
+.markdown-body { line-height: 1.8; }
+.markdown-body pre { background: #f6f8fa; padding: 14px; border-radius: 8px; overflow: auto; }
+.markdown-body code { background: #f6f8fa; padding: 2px 5px; border-radius: 4px; font-size: 14px; }
+.markdown-body pre code { background: none; padding: 0; }
+.markdown-body table { border-collapse: collapse; }
+.markdown-body th, .markdown-body td { border: 1px solid var(--line); padding: 6px 12px; }
+.meta { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+.pagination { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 26px 0; font-size: 14px; }
+.pagination .current { font-weight: 700; }
+.pagination .disabled, .pagination .ellipsis { color: var(--muted); }
+.page-indicator { color: var(--muted); margin-left: auto; }
+.hint { color: var(--muted); }
+footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; padding: 18px 0; margin-top: 40px; }
+@media (max-width: 600px) { .site-head nav { width: 100%; } .search-box { margin-left: 0; } .search-results { width: 100%; } }

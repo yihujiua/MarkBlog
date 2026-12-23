@@ -1,0 +1,24 @@
+# 统一入库为 LF、检出为 LF，覆盖全局 core.autocrlf=true 带来的换行漂移。
+# 换行漂移会让 digest（对产物字节做 SHA-256）在无内容改动时变化，破坏可复现性。
+* text=auto eol=lf
+
+*.rs    text eol=lf
+*.toml  text eol=lf
+*.md    text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.js    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.sh    text eol=lf
+*.json  text eol=lf
+Cargo.lock text eol=lf -diff
+
+# 二进制资源不参与换行归一化
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary

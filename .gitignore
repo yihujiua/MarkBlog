@@ -1,0 +1,25 @@
+# ---- Rust 构建产物 ----
+/target/
+**/*.rs.bk
+*.pdb
+
+# ---- markblog 产物：一律由 build 生成，永不入库 ----
+# 通配到根目录一层即可覆盖 dist / dist.tmp / dist.old 与 preview / preview.tmp / preview.old
+/dist*/
+/preview*/
+
+# 自定义 --out-dir 的临时验收产物（用完即删；release.sh 也会检查工作区干净）
+/pagetest*/
+/subtest*/
+/smoke*/
+
+# ---- 增量缓存与 CI 报告 ----
+/.markblog-cache-*.json
+/build-report.json
+/verify-report.json
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

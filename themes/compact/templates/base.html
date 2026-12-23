@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="{{language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · {{site_title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="alternate" type="application/rss+xml" title="{{site_title}}" href="{{base_path}}/rss.xml">
+<link rel="stylesheet" href="{{base_path}}/static/style.css">
+<script src="{{base_path}}/static/search.js" defer data-base="{{base_path}}"></script>
+</head>
+<body class="compact">
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="{{base_path}}/">{{site_title}}</a>
+    <nav><a href="{{base_path}}/">{{i18n_nav_home}}</a><a href="{{base_path}}/archive/">{{i18n_nav_archive}}</a><a href="{{base_path}}/tags/">{{i18n_nav_tags}}</a><a href="{{base_path}}/rss.xml">RSS</a></nav>
+    <div class="search-box">
+      <input id="search-input" type="search" placeholder="{{i18n_search_placeholder}}" autocomplete="off" aria-label="{{i18n_search_label}}">
+      <div id="search-results" class="search-results" data-empty="{{i18n_search_empty}}" hidden></div>
+    </div>
+  </div>
+</header>
+<main class="wrap">{{content}}</main>
+<footer class="wrap">&copy; {{year}} {{author}} · {{i18n_powered}} · compact</footer>
+</body>
+</html>
