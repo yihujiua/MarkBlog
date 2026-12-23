@@ -11,8 +11,35 @@
 
 ## [Unreleased]
 
-- **文档/规划**：新增 `docs/PROJECT_PLAN.md`（产品计划书 v1.0 立项稿），定义"控制面 + 静态产物面"产品形态、可扩展体系、配置 UI、后端 API 与 v0.2.0→v1.0.0 路线；`v0.1.0` 代码资产版计划书单独归档至 `docs/archive/`。
+### Added（v0.2.0 后端骨架 · M1 实施中）
+
+- **控制面后端**：新增 `api` 命令与 `src/api.rs`。进程内调用构建内核、`std::net` 线程池，
+  统一响应 `{ ok, data, issues[], warnings[] }`；端点覆盖 `/api/status`、`/api/config`、
+  `/api/content[/:id]`、`/api/builds[/:id]`、`/api/reports/:id`、`/api/themes`、`/api/i18n`、
+  `/api/extensions`、`/api/publish`。产物目录不含后端代码（A9）。
+- **任务模型**：`queued → running → succeeded | failed | cancelled`，构建串行化，
+  任务日志与记录落 `.markblog-tasks/`；日志流采用**轮询** `GET /api/builds/:id?since=<offset>`
+  （返回 `state` + 增量日志行 + `log_offset` + `poll`），终态停止轮询。取消只作用于排队阶段。
+- **鉴权**：非 loopback 绑定强制 `MARKBLOG_TOKEN` 环境变量 + `X-Markblog-Token` 写操作校验；
+  token 不进 UI 表单、不落仓库；单机档绑 `127.0.0.1` 无需鉴权（§5.6 / N7）。
+- **扩展接缝**：`src/ext.rs` 提供 `ContentSource`(E1) / `Renderer`(E2) Trait 与注册表；
+  `build_with` 接入注册表，`build()` 保持与 CLI/CI/UI 共用的唯一入口。默认实现与 `v0.1.0` 逐字节一致。
+- **配置 schema**：`CONFIG_SCHEMA` 一处声明驱动配置表单字段、契约版本与增量缓存键
+  （`Config::cache_affecting()` 按"影响范围"生成），取代逐一拼字段的写法。
+- **测试**：新增 7 个 API 契约单测（统一响应/错误码/schema/轮询偏移/取消边界/鉴权/请求解析）
+  与 2 个 CLI 集成测试（`v0.1.0` digest 兼容断言、真实 HTTP 连线 + UI/CLI digest 一致断言）。
+  当前 `cargo test` 27/27。
+
+### Changed
+
+- 决策点 D1–D5 全部采纳推荐并写入 ADR；追加 A11（日志轮询）、A12（UI 收窄）、A13（token 环境变量注入）。
+- 计划书状态由"待批准"改为"已批准"，§4.5 明确轮询为默认、SSE 仅在基准触发条件下评估。
+
+### 文档/规划
+
+- 新增 `docs/PROJECT_PLAN.md`（产品计划书 v1.0 立项稿），定义"控制面 + 静态产物面"产品形态、可扩展体系、配置 UI、后端 API 与 v0.2.0→v1.0.0 路线；`v0.1.0` 代码资产版计划书单独归档至 `docs/archive/`。
 - 本条目为路线记录，**不产生新版本、不新增 tag**；`v0.1.0` 基线保持不变。
+  M1 的退出条件（`release.sh` 通过并打 `v0.2.0`）尚未执行，`Cargo.toml` 版本仍为 `0.1.0`。
 
 ## [0.1.0] - 2026-12-23
 

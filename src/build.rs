@@ -1,7 +1,8 @@
 use crate::config::Config;
+use crate::ext::{Extensions, Renderer};
 use crate::i18n::I18n;
-use crate::post::{esc, load_posts, Post};
-use crate::template::{fill, theme_dir, Templates};
+use crate::post::{esc, Post};
+use crate::template::{theme_dir, Templates};
 use crate::util::{self, year};
 use crate::verify;
 use std::collections::{BTreeMap, HashMap};
@@ -60,21 +61,21 @@ fn site_vars<'a>(cfg: &'a Config, year_str: &'a str, base_path: &'a str) -> Vec<
 }
 
 /// 所有 fill 的统一入口：自动注入全套 i18n 变量，严格模式下不会因漏键报错。
-fn tfill(tpl: &str, vars: &[(&str, &str)], i18n: &I18n) -> Result<String, String> {
+fn tfill(tpl: &str, vars: &[(&str, &str)], i18n: &I18n, r: &dyn Renderer) -> Result<String, String> {
     let mut m: HashMap<&str, &str> = vars.iter().copied().collect();
     for (k, v) in i18n.pairs() {
         m.insert(k, v);
     }
-    fill(tpl, &m)
+    r.fill(tpl, &m)
 }
 
-fn page(tpls: &Templates, cfg: &Config, i18n: &I18n, title: &str, content: &str) -> Result<String, String> {
+fn page(tpls: &Templates, cfg: &Config, i18n: &I18n, r: &dyn Renderer, title: &str, content: &str) -> Result<String, String> {
     let yr = year(cfg.offset_minutes());
     let bp = cfg.base_path();
     let mut v: Vec<(&str, &str)> = site_vars(cfg, &yr, &bp);
     v.push(("title", title));
     v.push(("content", content));
-    tfill(tpls.base(), &v, i18n)
+    tfill(tpls.base(), &v, i18n, r)
 }
 
 fn tag_links(p: &Post, bp: &str) -> String {
@@ -169,7 +170,7 @@ fn search_index(posts: &[Post]) -> String {
 }
 
 /// 按年份倒序聚合，全部在构建期切片。
-fn archive_content(tpls: &Templates, posts: &[Post], i18n: &I18n, bp: &str) -> Result<(String, usize), String> {
+fn archive_content(tpls: &Templates, posts: &[Post], i18n: &I18n, r: &dyn Renderer, bp: &str) -> Result<(String, usize), String> {
     let mut by_year: BTreeMap<&str, Vec<&Post>> = BTreeMap::new();
     for p in posts {
         let y = p.meta.date.get(..4).unwrap_or("未知");
@@ -188,7 +189,7 @@ fn archive_content(tpls: &Templates, posts: &[Post], i18n: &I18n, bp: &str) -> R
         sections.push_str("</ul></section>");
     }
     let v = [("years", sections.as_str())];
-    Ok((tfill(tpls.archive(), &v, i18n)?, by_year.len()))
+    Ok((tfill(tpls.archive(), &v, i18n, r)?, by_year.len()))
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
@@ -270,7 +271,7 @@ fn mtime_stamp(p: &Path) -> u128 {
 }
 
 /// 输入指纹：只读元数据不读内容，这是"增量"的意义所在。
-fn input_key(root: &Path, opts: &BuildOptions<'_>, cfg: &Config, tpls: &Templates, i18n: &I18n, base: &str) -> String {
+fn input_key(root: &Path, opts: &BuildOptions<'_>, cfg: &Config, tpls: &Templates, i18n: &I18n) -> String {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         for e in rd.flatten() {
@@ -305,10 +306,13 @@ fn input_key(root: &Path, opts: &BuildOptions<'_>, cfg: &Config, tpls: &Template
     for (k, v) in entries {
         s.push_str(&k); s.push('='); s.push_str(&v); s.push('\n');
     }
+    // 配置字段由 schema 的「影响范围」生成缓存键：新增配置项只改 CONFIG_SCHEMA 一处（G4 / §6.2）
+    for (k, v) in cfg.cache_affecting() {
+        s.push_str(&format!("cfg|{}={}\n", k, v));
+    }
     s.push_str(&format!(
-        "cfg|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
-        cfg.title, cfg.description, cfg.author, base, cfg.language, cfg.page_size,
-        cfg.theme, cfg.utc_offset, tpls.fingerprint, i18n.fingerprint(), opts.include_drafts,
+        "kernel|{}|{}|{}|{}|{}\n",
+        tpls.fingerprint, i18n.fingerprint(), opts.include_drafts,
         opts.out_dir.display(), env!("CARGO_PKG_VERSION")
     ));
     if let Ok(exe) = std::env::current_exe() {
@@ -321,13 +325,21 @@ fn plain(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// CLI / CI / UI 三条入口共用的唯一构建入口（A6 / §5.7）。
+/// 默认扩展实现与 v0.1.0 逐字节一致；替换实现只能经由 Extensions 注册，不改主流程。
 pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
+    build_with(root, opts, &Extensions::builtin())
+}
+
+/// 带扩展注册表的构建入口：主流程（读输入 → 计算 → 门禁 → 提交 → 报告）不变。
+pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Result<Report, String> {
+    let r = ext.renderer.as_ref();
     // ---- 计算阶段：只读输入 + 纯内存产出，任何失败都不会触碰产物目录 ----
     let mut cfg = Config::load(root)?;
     cfg.set_base_url(opts.base_url)?;
     let tpls = Templates::load(root, &cfg.theme)?;
     let i18n = I18n::load(root, &cfg.language)?;
-    let posts = load_posts(root, opts.include_drafts)?;
+    let posts = ext.content.load(root, opts.include_drafts)?;
     let base = cfg.base().to_string();
     let bp = cfg.base_path();
     let out = opts.out_dir;
@@ -354,7 +366,7 @@ pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
         }
     }
 
-    let key = input_key(root, &opts, &cfg, &tpls, &i18n, &base);
+    let key = input_key(root, &opts, &cfg, &tpls, &i18n);
     // 增量短路：输入指纹一致 + 目标目录内容指纹一致 + 门禁通过，才允许跳过
     if opts.incremental {
         if let Some(c) = read_cache(&cache_path) {
@@ -381,7 +393,8 @@ pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
     // 1) 文章页
     for p in &posts {
         let tags = tag_links(p, &bp);
-        let body = p.html();
+        // E2 接缝：默认实现委托 markdown_to_html，替换实现只改注册处
+        let body = r.markdown(&p.body_md);
         let v = [
             ("title", p.meta.title.as_str()),
             ("date", p.meta.date.as_str()),
@@ -389,8 +402,8 @@ pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
             ("body", body.as_str()),
             ("base_path", bp.as_str()),
         ];
-        let content = tfill(tpls.post(), &v, &i18n)?;
-        let html = page(&tpls, &cfg, &i18n, &p.meta.title, &content)?;
+        let content = tfill(tpls.post(), &v, &i18n, r)?;
+        let html = page(&tpls, &cfg, &i18n, r, &p.meta.title, &content)?;
         artifacts.push((format!("posts/{}.html", p.slug), html));
     }
 
@@ -409,8 +422,8 @@ pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
         let pagination = pagination_html(i + 1, total_pages, &i18n, &bp);
         let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", pagination.as_str())];
         let title: &str = if i == 0 { i18n.get("i18n_page_title") } else { &heading };
-        let content = tfill(tpls.index(), &v, &i18n)?;
-        let html = page(&tpls, &cfg, &i18n, title, &content)?;
+        let content = tfill(tpls.index(), &v, &i18n, r)?;
+        let html = page(&tpls, &cfg, &i18n, r, title, &content)?;
         let rel = if i == 0 { "index.html".to_string() } else { format!("page/{}.html", i + 1) };
         artifacts.push((rel, html));
     }
@@ -427,24 +440,24 @@ pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
         .collect::<Vec<_>>()
         .join(" ");
     let tv = [("tags", cloud.as_str())];
-    let tag_page_content = tfill(tpls.tags(), &tv, &i18n)?;
+    let tag_page_content = tfill(tpls.tags(), &tv, &i18n, r)?;
     artifacts.push(("tags/index.html".into(),
-        page(&tpls, &cfg, &i18n, i18n.get("i18n_label_tags"), &tag_page_content)?));
+        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_tags"), &tag_page_content)?));
 
     for (tag, ps) in &by_tag {
         let items: String = ps.iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
         let heading = format!("#{}", tag);
         let empty = "";
         let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", empty)];
-        let content = tfill(tpls.index(), &v, &i18n)?;
-        let html = page(&tpls, &cfg, &i18n, &heading, &content)?;
+        let content = tfill(tpls.index(), &v, &i18n, r)?;
+        let html = page(&tpls, &cfg, &i18n, r, &heading, &content)?;
         artifacts.push((format!("tags/{}.html", url_tag(tag)), html));
     }
 
     // 4) 年份归档
-    let (archive_html, year_count) = archive_content(&tpls, &posts, &i18n, &bp)?;
+    let (archive_html, year_count) = archive_content(&tpls, &posts, &i18n, r, &bp)?;
     artifacts.push(("archive/index.html".into(),
-        page(&tpls, &cfg, &i18n, i18n.get("i18n_label_archive"), &archive_html)?));
+        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
 
     // 5) RSS 2.0（pubDate 须为 RFC 822）
     let mut rss = String::from(
@@ -494,7 +507,7 @@ pub fn build(root: &Path, opts: BuildOptions<'_>) -> Result<Report, String> {
         esc(i18n.get("i18n_back_home"))
     );
     artifacts.push(("404.html".into(),
-        page(&tpls, &cfg, &i18n, i18n.get("i18n_label_notfound"), &nf)?));
+        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_notfound"), &nf)?));
     artifacts.push((
         "robots.txt".into(),
         format!("User-agent: *\nAllow: /\nSitemap: {}/sitemap.xml\n", plain(&base)),

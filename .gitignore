@@ -13,7 +13,9 @@
 /subtest*/
 /smoke*/
 
-# ---- 增量缓存与 CI 报告 ----
+# ---- 增量缓存、任务状态与 CI 报告 ----
+# 控制面任务日志/记录是运行期状态，不入库、更不能进入产物目录
+/.markblog-tasks/
 /.markblog-cache-*.json
 /build-report.json
 /verify-report.json

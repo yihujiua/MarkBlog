@@ -1,0 +1,572 @@
+//! 控制面后端骨架（§5）：进程内调用构建内核（D1），`std::net` 线程池（A8 / D3）。
+//!
+//! 边界：产物目录不含本模块任何代码（A9）；UI 触发的构建最终落到与
+//! `cargo run -- build` 完全相同的 `build()` / `BuildOptions`（A6 / §5.7），
+//! 不存在私有构建捷径。
+//!
+//! 日志流采用**轮询**：`GET /api/builds/:id?since=<字节偏移>` 一次返回状态与新增日志行。
+//! SSE 是长连接，会长期占用 `std::net` 线程池的线程，正好制造 §5.3 的"请求饥饿"
+//! 判据并反噬 D3/G6。改选 SSE 的触发条件（写进注释而非排期）：单次构建持续 > 30s
+//! 且需秒级日志，或并发客户端持续逼近线程池容量，且已按 D3 完成并发基准评估。
+
+use crate::build::{build, dist_dir, BuildOptions};
+use crate::config::{Config, CONFIG_SCHEMA};
+use crate::ext::{Extensions, CONTRACT_VERSION};
+use crate::serve::{percent_decode, respond};
+use crate::util::json_str;
+use crate::verify;
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+pub const API_VERSION: &str = "0.2.0-m1";
+const TASK_DIR: &str = ".markblog-tasks";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+impl TaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+    pub fn terminal(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+    }
+}
+
+#[derive(Clone)]
+pub struct Task {
+    pub id: String,
+    pub state: TaskState,
+    pub trigger: String,
+    pub digest: Option<String>,
+    pub error: Option<String>,
+    pub log: PathBuf,
+    pub params: BTreeMap<String, String>,
+}
+
+fn opt(v: &Option<String>) -> String {
+    match v { Some(s) => json_str(s), None => "null".into() }
+}
+
+fn arr(v: &[String]) -> String {
+    format!("[{}]", v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
+}
+
+impl Task {
+    /// 任务记录落文件系统 + JSON（A7 / §5.5），不写入产物。
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"id\":{},\"state\":{},\"trigger\":{},\"digest\":{},\"error\":{}}}",
+            json_str(&self.id), json_str(self.state.as_str()), json_str(&self.trigger),
+            opt(&self.digest), opt(&self.error)
+        )
+    }
+
+    fn persist(&self) {
+        let _ = fs::write(
+            self.log.with_extension("json"),
+            format!("{}\n", self.to_json()),
+        );
+    }
+}
+
+pub struct Tasks {
+    pub dir: PathBuf,
+    pub seq: u64,
+    pub list: Vec<Task>,
+}
+
+pub struct ApiState {
+    pub root: PathBuf,
+    pub bind: String,
+    pub tasks: Mutex<Tasks>,
+    /// 构建串行化：锁只包住"构建 + 读输入"，避免两个任务互写 dist/（§5.4 / N6）
+    pub build_lock: Mutex<()>,
+}
+
+impl ApiState {
+    pub fn new(root: &Path, bind: &str) -> Self {
+        let dir = root.join(TASK_DIR);
+        let _ = fs::create_dir_all(&dir);
+        Self {
+            root: root.to_path_buf(),
+            bind: bind.to_string(),
+            tasks: Mutex::new(Tasks { dir, seq: 0, list: Vec::new() }),
+            build_lock: Mutex::new(()),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub query: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
+    pub body: String,
+}
+
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+fn envelope(ok: bool, data: &str, issues: &[String], warnings: &[String]) -> String {
+    format!("{{\"ok\":{},\"data\":{},\"issues\":{},\"warnings\":{}}}",
+        ok, data, arr(issues), arr(warnings))
+}
+
+fn ok(data: &str) -> Response {
+    Response { status: 200, body: envelope(true, data, &[], &[]) }
+}
+
+fn err(status: u16, msg: &str) -> Response {
+    Response { status, body: envelope(false, "null", &[msg.to_string()], &[]) }
+}
+
+pub fn status_line(code: u16) -> &'static str {
+    match code {
+        200 => "200 OK",
+        202 => "202 Accepted",
+        400 => "400 Bad Request",
+        401 => "401 Unauthorized",
+        404 => "404 Not Found",
+        405 => "405 Method Not Allowed",
+        409 => "409 Conflict",
+        500 => "500 Internal Server Error",
+        501 => "501 Not Implemented",
+        _ => "400 Bad Request",
+    }
+}
+
+fn is_loopback(bind: &str) -> bool {
+    matches!(bind, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+}
+
+/// 自托管档的写操作鉴权：单 token，来自环境变量，不落仓库与 UI 表单（§5.6 / N7）。
+/// 单机档绑定 loopback，无需鉴权。CSRF token 属表单层，M1 无 HTML 表单，故不在此处。
+fn authorize(state: &ApiState, req: &Request) -> Option<Response> {
+    if is_loopback(&state.bind) {
+        return None;
+    }
+    let expected = std::env::var("MARKBLOG_TOKEN").unwrap_or_default();
+    if expected.is_empty() {
+        return Some(err(401, "自托管档未配置 MARKBLOG_TOKEN，拒绝启动写操作"));
+    }
+    match req.headers.get("x-markblog-token") {
+        Some(v) if v == &expected => None,
+        _ => Some(err(401, "写操作缺少或提供了无效的 X-Markblog-Token")),
+    }
+}
+
+/// POST 请求体里取一个字符串/布尔/数字参数；不引 serde_json，与全仓风格一致。
+fn param(text: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\":", key);
+    let i = text.find(&pat)? + pat.len();
+    let rest = text[i..].trim_start();
+    if let Some(r) = rest.strip_prefix('"') {
+        return Some(r[..r.find('"')?].to_string());
+    }
+    let end = rest.find(|c: char| c == ',' || c == '}' || c.is_whitespace()).unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+fn truthy(v: Option<String>) -> bool {
+    matches!(v.as_deref(), Some("true") | Some("1"))
+}
+
+pub fn log_since(log: &Path, since: u64) -> (Vec<String>, u64) {
+    let Ok(mut f) = fs::File::open(log) else { return (Vec::new(), 0) };
+    if f.seek(SeekFrom::Start(since)).is_err() { return (Vec::new(), 0) }
+    let mut buf = Vec::new();
+    if f.read_to_end(&mut buf).is_err() { return (Vec::new(), since) }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<String> = text.split('\n').filter(|l| !l.is_empty()).map(|l| l.to_string()).collect();
+    (lines, since + buf.len() as u64)
+}
+
+fn append_log(state: &Arc<ApiState>, id: &str, line: &str) {
+    let path = {
+        let g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        g.list.iter().find(|t| t.id == id).map(|t| t.log.clone())
+    };
+    let Some(p) = path else { return };
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = writeln!(f, "{}", line);
+    }
+}
+
+fn set_state(state: &Arc<ApiState>, id: &str, s: TaskState, digest: Option<String>, error: Option<String>) {
+    let mut g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = g.list.iter_mut().find(|t| t.id == id) {
+        t.state = s;
+        t.digest = digest;
+        t.error = error;
+        t.persist();
+    }
+}
+
+fn task_clone(state: &Arc<ApiState>, id: &str) -> Option<Task> {
+    let g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+    g.list.iter().find(|t| t.id == id).cloned()
+}
+
+/// 构建任务执行体：唯一入口是 build()，与 CLI/CI 共用 BuildOptions 语义。
+/// 取消只作用于排队阶段；已进入运行（可能进入原子提交）后不可取消（§5.4 / N6）。
+fn run_build(state: &Arc<ApiState>, id: &str) {
+    let _guard = state.build_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(t) = task_clone(state, id) else { return };
+    if t.state == TaskState::Cancelled { return }
+    set_state(state, id, TaskState::Running, None, None);
+    append_log(state, id, "queued -> running");
+
+    let name = t.params.get("out_dir").cloned().unwrap_or_else(|| "dist".into());
+    let out = state.root.join(&name);
+    let base = t.params.get("base_url").cloned();
+    let r = build(&state.root, BuildOptions {
+        include_drafts: truthy(t.params.get("drafts").cloned()),
+        base_url: base.as_deref(),
+        out_dir: &out,
+        incremental: !truthy(t.params.get("no_incremental").cloned()),
+    });
+    match r {
+        Ok(rep) => {
+            append_log(state, id, &format!("verify ok:true  issues=0  warnings={}", rep.warnings.len()));
+            append_log(state, id, &format!("digest: {}", rep.digest));
+            append_log(state, id, "原子提交 staging -> 产物目录完成");
+            set_state(state, id, TaskState::Succeeded, Some(rep.digest), None);
+        }
+        Err(e) => {
+            append_log(state, id, &format!("失败: {}", e));
+            set_state(state, id, TaskState::Failed, None, Some(e));
+        }
+    }
+}
+
+fn task_list_json(state: &ApiState) -> String {
+    let g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+    let items: Vec<String> = g.list.iter().map(|t| t.to_json()).collect();
+    format!("{{\"tasks\":[{}]}}", items.join(","))
+}
+
+fn status_data(state: &ApiState, digest: &str, issues: &[String], warnings: &[String]) -> String {
+    let recent = {
+        let g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        g.list.last().map(|t| t.to_json()).unwrap_or_else(|| "null".into())
+    };
+    format!(
+        "{{\"version\":{},\"digest\":{},\"config_layers\":6,\"winner\":{},\"recent_build\":{},\"issues\":{},\"warnings\":{}}}",
+        json_str(API_VERSION), json_str(digest), json_str("ui-overrides.json"), recent,
+        arr(issues), arr(warnings)
+    )
+}
+
+fn schema_data() -> String {
+    let fields: Vec<String> = CONFIG_SCHEMA.iter().map(|f| format!(
+        "{{\"key\":{},\"type\":{},\"group\":{},\"i18n_key\":{},\"affects_cache\":{},\"sensitive\":{}}}",
+        json_str(f.key), json_str(f.ty), json_str(f.group), json_str(f.i18n_key),
+        f.affects_cache, f.sensitive
+    )).collect();
+    let cfg = Config::default();
+    let values: Vec<String> = CONFIG_SCHEMA.iter()
+        .filter_map(|f| cfg.value(f.key).map(|v| format!("{}:{}", json_str(f.key), json_str(&v))))
+        .collect();
+    let layers = r#"["default","blog.toml","theme.toml","MARKBLOG_*","cli","ui-overrides.json"]"#;
+    format!(
+        "{{\"schema_version\":{},\"contract_version\":{},\"fields\":[{}],\"layers\":{},\"defaults\":{{{}}},\"winner\":{}}}",
+        json_str("1"), json_str(CONTRACT_VERSION), fields.join(","), layers,
+        values.join(","), json_str("ui-overrides.json")
+    )
+}
+
+fn content_list_data(root: &Path) -> Result<String, String> {
+    let posts = crate::post::load_posts(root, true)?;
+    let items: Vec<String> = posts.iter().map(|p| format!(
+        "{{\"id\":{},\"title\":{},\"date\":{},\"draft\":{}}}",
+        json_str(&p.slug), json_str(&p.meta.title), json_str(&p.meta.date), p.meta.draft
+    )).collect();
+    Ok(format!("{{\"posts\":[{}]}}", items.join(",")))
+}
+
+fn content_item_data(root: &Path, id: &str) -> Result<String, String> {
+    let posts = crate::post::load_posts(root, true)?;
+    let Some(p) = posts.iter().find(|p| p.slug == id) else { return Err(format!("文章不存在: {}", id)) };
+    let tags: Vec<String> = p.meta.tags.iter().map(|t| json_str(t)).collect();
+    Ok(format!(
+        "{{\"id\":{},\"title\":{},\"date\":{},\"description\":{},\"tags\":[{}],\"draft\":{},\"body_md\":{}}}",
+        json_str(&p.slug), json_str(&p.meta.title), json_str(&p.meta.date),
+        json_str(&p.meta.description), tags.join(","), p.meta.draft, json_str(&p.body_md)
+    ))
+}
+
+fn dir_names(root: &Path, sub: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(rd) = fs::read_dir(root.join(sub)) {
+        for e in rd.flatten() {
+            if e.path().is_dir() { v.push(e.file_name().to_string_lossy().to_string()); }
+        }
+    }
+    v.sort();
+    v
+}
+
+fn file_stems(root: &Path, sub: &str, ext: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(rd) = fs::read_dir(root.join(sub)) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some(ext) {
+                if let Some(s) = p.file_stem().and_then(|s| s.to_str()) { v.push(s.to_string()); }
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+fn json_arr(v: &[String]) -> String {
+    format!("[{}]", v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
+}
+
+fn extensions_data() -> String {
+    let items: Vec<String> = Extensions::builtin().registry().iter().map(|(point, id, ver)| format!(
+        "{{\"point\":{},\"id\":{},\"contract_version\":{},\"healthy\":true}}",
+        json_str(point), json_str(id), json_str(ver)
+    )).collect();
+    format!("{{\"contract_version\":{},\"registered\":[{}]}}",
+        json_str(CONTRACT_VERSION), items.join(","))
+}
+
+fn not_yet(what: &str) -> Response {
+    err(501, &format!("{} 尚在本里程碑之后的版本落地；当前为 v0.2.0 后端骨架（只读契约）", what))
+}
+
+/// 纯函数式的路由分发：不碰网络，便于 §8.1 的 API 契约测试直接断言 JSON 结构。
+pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
+    if matches!(req.method.as_str(), "POST" | "PUT" | "DELETE") {
+        if let Some(r) = authorize(state, req) { return r }
+    }
+    let p = req.path.trim_end_matches('/');
+    let m = req.method.as_str();
+
+    // ---- 状态与配置 ----
+    if p == "/api/status" {
+        return if m != "GET" { err(405, "/api/status 只接受 GET") } else {
+            let cfg = match Config::load(&state.root) { Ok(c) => c, Err(e) => return err(500, &e) };
+            match verify::check(&dist_dir(&state.root), cfg.base(), false) {
+                Ok(vr) => Response {
+                    status: 200,
+                    body: envelope(vr.ok(), &status_data(state, &vr.digest, &vr.issues, &vr.warnings), &vr.issues, &vr.warnings),
+                },
+                Err(e) => Response {
+                    status: 200,
+                    body: envelope(false, &status_data(state, "", &[e.clone()], &[]), &[e], &[]),
+                },
+            }
+        };
+    }
+    if p == "/api/config" {
+        return match m {
+            "GET" => ok(&schema_data()),
+            "PUT" => not_yet("配置覆盖写（ui-overrides.json）"),
+            _ => err(405, "/api/config 只接受 GET|PUT"),
+        };
+    }
+
+    // ---- 内容 ----
+    if p == "/api/content" {
+        return match m {
+            "GET" => match content_list_data(&state.root) { Ok(d) => ok(&d), Err(e) => err(500, &e) },
+            "POST" => not_yet("内容新建"),
+            _ => err(405, "/api/content 只接受 GET|POST"),
+        };
+    }
+    if let Some(id) = p.strip_prefix("/api/content/") {
+        let id = percent_decode(id);
+        if id.contains('/') || id.contains('\\') || id.contains("..") {
+            return err(400, "文章 id 非法（只允许单层文件名片段）");
+        }
+        return match m {
+            "GET" => match content_item_data(&state.root, &id) {
+                Ok(d) => ok(&d), Err(e) => err(404, &e),
+            },
+            "PUT" | "DELETE" => not_yet("内容修改/删除"),
+            _ => err(405, "/api/content/:id 只接受 GET|PUT|DELETE"),
+        };
+    }
+
+    // ---- 构建任务（轮询日志） ----
+    if p == "/api/builds" {
+        return match m {
+            "GET" => ok(&task_list_json(state)),
+            "POST" => {
+                let name = param(&req.body, "out_dir").unwrap_or_else(|| "dist".into());
+                if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
+                    return err(400, "out_dir 非法：只允许单层目录名");
+                }
+                let trigger = param(&req.body, "trigger").unwrap_or_else(|| "ui".into());
+                if !matches!(trigger.as_str(), "ui" | "cli" | "ci") {
+                    return err(400, "trigger 只允许 ui|cli|ci");
+                }
+                let mut params = BTreeMap::new();
+                for k in ["drafts", "base_url", "out_dir", "no_incremental", "trigger"] {
+                    if let Some(v) = param(&req.body, k) { params.insert(k.to_string(), v); }
+                }
+                params.insert("out_dir".into(), name);
+                params.insert("trigger".into(), trigger.clone());
+                let (id, task) = {
+                    let mut g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
+                    g.seq += 1;
+                    let id = format!("t{:04}", g.seq);
+                    let t = Task {
+                        id: id.clone(), state: TaskState::Queued, trigger,
+                        digest: None, error: None,
+                        log: g.dir.join(format!("{}.log", id)), params,
+                    };
+                    let _ = fs::write(&t.log, "");
+                    t.persist();
+                    g.list.push(t.clone());
+                    (id, t)
+                };
+                let st = Arc::clone(state);
+                thread::spawn(move || run_build(&st, &id));
+                Response { status: 202, body: envelope(true, &task.to_json(), &[], &[]) }
+            }
+            _ => err(405, "/api/builds 只接受 GET|POST"),
+        };
+    }
+    if let Some(id) = p.strip_prefix("/api/builds/") {
+        let id = percent_decode(id);
+        return match m {
+            "GET" | "DELETE" => {
+                let Some(t) = task_clone(state, &id) else { return err(404, &format!("任务不存在: {}", id)) };
+                if m == "DELETE" {
+                    if t.state != TaskState::Queued {
+                        return err(409, "任务已进入运行/原子提交阶段，不可取消（§5.4 / N6）");
+                    }
+                    set_state(state, &id, TaskState::Cancelled, None, None);
+                    return ok(&task_clone(state, &id).unwrap().to_json());
+                }
+                let since = req.query.get("since").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                let (lines, offset) = log_since(&t.log, since);
+                let data = format!(
+                    "{{\"id\":{},\"state\":{},\"trigger\":{},\"digest\":{},\"error\":{},\"log_offset\":{},\"poll\":{},\"lines\":{}}}",
+                    json_str(&t.id), json_str(t.state.as_str()), json_str(&t.trigger),
+                    opt(&t.digest), opt(&t.error), offset, !t.state.terminal(), arr(&lines)
+                );
+                ok(&data)
+            }
+            _ => err(405, "/api/builds/:id 只接受 GET|DELETE"),
+        };
+    }
+
+    // ---- 报告 / 注册信息 ----
+    if let Some(id) = p.strip_prefix("/api/reports/") {
+        if m != "GET" { return err(405, "/api/reports/:id 只接受 GET") }
+        return match task_clone(state, &percent_decode(id)) {
+            Some(t) => ok(&t.to_json()),
+            None => err(404, "报告不存在"),
+        };
+    }
+    if p == "/api/themes" {
+        return if m != "GET" { err(405, "/api/themes 只接受 GET") }
+            else { ok(&format!("{{\"themes\":{},\"active\":{}}}",
+                json_arr(&dir_names(&state.root, "themes")), json_str("default"))) };
+    }
+    if p == "/api/i18n" {
+        return if m != "GET" { err(405, "/api/i18n 只接受 GET") }
+            else { ok(&format!("{{\"languages\":{}}}", json_arr(&file_stems(&state.root, "i18n", "toml")))) };
+    }
+    if p == "/api/extensions" {
+        return if m != "GET" { err(405, "/api/extensions 只接受 GET") } else { ok(&extensions_data()) };
+    }
+    if p == "/api/publish" {
+        return if m != "POST" { err(405, "/api/publish 只接受 POST") }
+            else { not_yet("发布目标适配（E7）") };
+    }
+    err(404, &format!("未知端点: {} {}", m, p))
+}
+
+pub fn parse_request(raw: &str) -> Request {
+    let (head, body) = match raw.find("\r\n\r\n") {
+        Some(i) => (&raw[..i], &raw[i + 4..]),
+        None => match raw.find("\n\n") {
+            Some(i) => (&raw[..i], &raw[i + 2..]),
+            None => (raw, ""),
+        },
+    };
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("");
+    let mut it = first.split_whitespace();
+    let method = it.next().unwrap_or("").to_string();
+    let target = it.next().unwrap_or("/").to_string();
+    let (raw_path, raw_query) = match target.split_once('?') {
+        Some((a, b)) => (a, b),
+        None => (target.as_str(), ""),
+    };
+    let mut query = BTreeMap::new();
+    for pair in raw_query.split('&').filter(|s| !s.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        query.insert(percent_decode(k), percent_decode(v));
+    }
+    let mut headers = BTreeMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_lowercase(), v.trim().to_string());
+        }
+    }
+    Request { method, path: percent_decode(raw_path), query, headers, body: body.to_string() }
+}
+
+fn handle_conn(mut stream: TcpStream, state: &Arc<ApiState>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = [0u8; 16384];
+    let n = match stream.read(&mut buf) { Ok(n) => n, Err(_) => return };
+    let req = parse_request(&String::from_utf8_lossy(&buf[..n]));
+    let resp = dispatch(state, &req);
+    respond(&mut stream, status_line(resp.status), "application/json; charset=utf-8",
+        resp.body.as_bytes(), req.method == "HEAD");
+}
+
+pub fn serve_api(root: &Path, port: u16, bind: &str) -> Result<(), String> {
+    // N7：非 loopback 绑定却没有单 token，等于把写接口裸露出去，直接拒绝启动。
+    if !is_loopback(bind) && std::env::var("MARKBLOG_TOKEN").unwrap_or_default().is_empty() {
+        return Err("非 loopback 绑定必须配置 MARKBLOG_TOKEN（§5.6 / N7）".into());
+    }
+    let state = Arc::new(ApiState::new(root, bind));
+    let listener = TcpListener::bind((bind, port))
+        .map_err(|e| format!("无法监听 {}:{}: {}", bind, port, e))?;
+    let actual = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    println!("  -> 控制面 API http://{}:{}/api/status", bind, actual);
+    println!("  -> 日志流：轮询 GET /api/builds/:id?since=<offset>（终态后停止）");
+    println!("  -> 状态仅在控制面；产物目录不含后端代码（A9）");
+    println!("  -> Ctrl+C 停止\n");
+    for stream in listener.incoming() {
+        match stream {
+            Ok(s) => {
+                let st = Arc::clone(&state);
+                thread::spawn(move || handle_conn(s, &st));
+            }
+            Err(e) => eprintln!("[accept] {}", e),
+        }
+    }
+    Ok(())
+}

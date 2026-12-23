@@ -157,10 +157,6 @@ impl Post {
         Ok(())
     }
 
-    pub fn html(&self) -> String {
-        markdown_to_html(&self.body_md)
-    }
-
     pub fn url(&self) -> String {
         format!("/posts/{}.html", self.slug)
     }

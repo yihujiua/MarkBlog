@@ -2,6 +2,30 @@ use serde::Deserialize;
 use std::fs;
 use std::path::Path;
 
+/// 配置项 schema（§4.3）：一处声明，多处消费（UI 表单 / 校验 / 缓存键 / 报告来源）。
+/// `affects_cache` 即"影响范围"——它驱动增量缓存键，取代过去逐一拼字段的写法。
+/// 敏感项不进 schema：自托管 token 只由环境变量注入，不落 UI 表单与仓库（§5.6 / N7）。
+#[derive(Clone, Copy)]
+pub struct ConfigField {
+    pub key: &'static str,
+    pub ty: &'static str,
+    pub group: &'static str,
+    pub i18n_key: &'static str,
+    pub affects_cache: bool,
+    pub sensitive: bool,
+}
+
+pub const CONFIG_SCHEMA: &[ConfigField] = &[
+    ConfigField { key: "title", ty: "string", group: "site", i18n_key: "cfg_title", affects_cache: true, sensitive: false },
+    ConfigField { key: "description", ty: "string", group: "site", i18n_key: "cfg_description", affects_cache: true, sensitive: false },
+    ConfigField { key: "author", ty: "string", group: "site", i18n_key: "cfg_author", affects_cache: true, sensitive: false },
+    ConfigField { key: "base_url", ty: "url", group: "site", i18n_key: "cfg_base_url", affects_cache: true, sensitive: false },
+    ConfigField { key: "language", ty: "enum", group: "theme-i18n", i18n_key: "cfg_language", affects_cache: true, sensitive: false },
+    ConfigField { key: "page_size", ty: "int", group: "content", i18n_key: "cfg_page_size", affects_cache: true, sensitive: false },
+    ConfigField { key: "theme", ty: "enum", group: "theme-i18n", i18n_key: "cfg_theme", affects_cache: true, sensitive: false },
+    ConfigField { key: "utc_offset", ty: "string", group: "site", i18n_key: "cfg_utc_offset", affects_cache: true, sensitive: false },
+];
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -90,5 +114,32 @@ impl Config {
     /// 已规范化、无尾部斜杠，可直接拼接 `/posts/...`。
     pub fn base(&self) -> &str {
         self.base_url.trim_end_matches('/')
+    }
+
+    /// schema 驱动取值：CLI 覆盖已写入 self.base_url，因此这里拿到的是最终值。
+    pub fn value(&self, key: &str) -> Option<String> {
+        Some(match key {
+            "title" => self.title.clone(),
+            "description" => self.description.clone(),
+            "author" => self.author.clone(),
+            "base_url" => self.base().to_string(),
+            "language" => self.language.clone(),
+            "page_size" => self.page_size.to_string(),
+            "theme" => self.theme.clone(),
+            "utc_offset" => self.utc_offset.clone(),
+            _ => return None,
+        })
+    }
+
+    /// 影响范围驱动增量缓存键：只输出标记了 affects_cache 的字段，按 key 稳定排序。
+    /// 新增配置项只要改 CONFIG_SCHEMA 一处，缓存逻辑无需跟随修改（G4 的具体落地）。
+    pub fn cache_affecting(&self) -> Vec<(&'static str, String)> {
+        let mut v: Vec<(&'static str, String)> = CONFIG_SCHEMA
+            .iter()
+            .filter(|f| f.affects_cache)
+            .filter_map(|f| self.value(f.key).map(|val| (f.key, val)))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(b.0));
+        v
     }
 }

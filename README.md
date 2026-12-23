@@ -10,6 +10,7 @@ cargo run -- new hello-world      # 新建草稿 posts/YYYY-MM-DD-hello-world.md
 cargo run -- serve --port 8080    # 预览，产物写 preview/，改完刷新即生效
 cargo run -- build --base-url https://your.domain
 cargo run -- verify --base-url https://your.domain
+cargo run -- api --port 8090       # 控制面后端 API（可选，M1 骨架）
 # 把 dist/ 整个目录交给任意静态托管即可；子路径托管（如 GitHub Pages 项目页）直接传完整 base_url：
 # cargo run -- build --base-url https://user.github.io/blog
 ```
@@ -24,6 +25,7 @@ cargo run -- verify --base-url https://your.domain
 | `build --out-dir <name>` | 产物目录名，默认 `dist`（仅单层目录名） |
 | `build --json` | 单行结构化报告，含 `digest`，供 CI 读取 |
 | `serve --port <n>` | 本地预览，产物写 `preview/`，**不覆盖 `dist/`** |
+| `api [--port <n>] [--bind <addr>]` | 控制面后端 API，默认 `127.0.0.1:8090`；`--port 0` 由系统分配 |
 | `verify [--base-url <url>] [--dir <name>]` | 默认严格模式，输出单行 JSON；`--no-strict` 允许本地地址 |
 | `clean` | 删除产物、暂存/备份目录与增量缓存 |
 
@@ -41,6 +43,36 @@ dist/ 或 preview/  (产物层：HTML / RSS / sitemap / 搜索索引 / manifest)
 - **构建指纹**：`digest` 是"除 manifest 外全部产物按相对路径排序后的 SHA-256"，`build` 与 `verify` 输出同一个值。CI 据此判定"部署的就是验证过的那份"。`manifest.json` 记录 digest，产物被改动或传输损坏会被 verify 检出。
 - **增量构建**：每次构建算一次输入指纹（posts / templates / static / themes / i18n / blog.toml 的 mtime+len、配置字段、模板与 i18n 内容指纹、二进制 mtime）；指纹一致且目标目录 digest 一致且门禁通过时跳过重建。缓存粒度是**整次构建**——因为构建是纯函数，所有产物都依赖全量文章集。缓存在 `.markblog-cache-<name>.json`。
 - **serve 与增量联动**：预览在每次请求前调用 `build`，输入未变时增量短路几乎零成本，所以改文章、模板、主题、i18n、静态资源后刷新都能立即生效。全局锁只包住"重建 + 读文件到内存"，响应写出在锁外。
+
+## 控制面后端（v0.2.0 M1 骨架）
+
+`api` 命令启动 Rust 后端服务（`std::net` 线程池，进程内调用构建内核），默认只绑 `127.0.0.1`。
+状态只存在于控制面，`dist/` 里不含任何后端代码；UI 触发的构建最终落到与 `cargo run -- build`
+完全相同的 `build()` / `BuildOptions`，不存在私有构建捷径。
+
+```bash
+cargo run -- api --port 8090
+curl http://127.0.0.1:8090/api/status
+curl -X POST http://127.0.0.1:8090/api/builds \
+  -d '{"trigger":"ui","base_url":"https://your.domain"}'
+curl 'http://127.0.0.1:8090/api/builds/t0001?since=0'
+```
+
+统一响应 `{ ok, data, issues[], warnings[] }`，错误为非 2xx + 同一结构 + 可行动消息。
+端点：`/api/status`、`/api/config`、`/api/content[/:id]`、`/api/builds[/:id]`、
+`/api/reports/:id`、`/api/themes`、`/api/i18n`、`/api/extensions`、`/api/publish`。
+
+- **日志流用轮询**：`GET /api/builds/:id?since=<字节偏移>` 一次返回 `state` + 新增日志行 +
+  `log_offset` + `poll`；进入终态后 `poll=false`。选轮询而非 SSE，是因为 SSE 长连接会长期占用
+  `std::net` 线程池线程，反而制造"请求饥饿"判据、逼迫引入 `tokio`（与 G6/A8/D3 冲突）。
+- **token 不进 UI 表单**：自托管档（非 loopback 绑定）必须设 `MARKBLOG_TOKEN` 环境变量，
+  写操作带 `X-Markblog-Token`；不建立用户体系与会话。非 loopback 且无 token 时服务拒绝启动。
+- **任务状态机**：`queued → running → succeeded | failed | cancelled`；同一工作区构建串行化，
+  取消只作用于排队阶段，运行/原子提交阶段返回 409。任务日志与记录落在 `.markblog-tasks/`（不入库）。
+- **扩展接缝**：`ContentSource`(E1) / `Renderer`(E2) Trait，默认实现与 `v0.1.0` 逐字节一致；
+  配置 `CONFIG_SCHEMA` 的 `affects_cache` 驱动增量缓存键，新增配置项无需改缓存逻辑。
+
+本里程碑尚为骨架：`PUT /api/config`、内容写操作、`/api/publish` 返回结构化 501，按版本路线后续落地。
 
 ## 内容格式
 

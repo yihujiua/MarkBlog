@@ -189,3 +189,90 @@ fn subpath_base_url_prefixes_every_site_link() {
     assert!(out.contains("\"ok\":true"));
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// §6.2 兼容承诺：接缝抽象后，同一份输入在相同 base-url 下产出的 digest
+/// 必须与 v0.1.0 的历史基线完全一致。这是可执行的回归断言，不是口号。
+#[test]
+fn v010_digest_is_preserved() {
+    let p = setup("v010");
+    let b = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
+    let digest = field(&String::from_utf8_lossy(&b.stdout), "digest").unwrap();
+    assert_eq!(
+        digest,
+        "d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2",
+        "v0.2.0 接缝抽象不得改变 v0.1.0 的产物字节"
+    );
+    fs::remove_dir_all(&p).unwrap();
+}
+
+fn http_raw(port: u16, method: &str, path: &str, body: &str) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = format!(
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+        method, path, body.len(), body
+    );
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// §8.1 API 契约 + G5/G7 三入口身份链：真实起后端服务，走 HTTP 验证统一响应，
+/// 并断言 UI 触发的构建与 CLI 触发的构建产出同一 digest（A6）。
+#[test]
+fn api_server_wire_contract_and_shared_digest() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::thread;
+    use std::time::Duration;
+
+    let p = setup("api-wire");
+    let cli = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(cli.status.success());
+    let cli_digest = field(&String::from_utf8_lossy(&cli.stdout), "digest").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .args(["api", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
+        .split('/').next().unwrap().parse().unwrap();
+
+    let status = http_raw(port, "GET", "/api/status", "");
+    assert!(status.starts_with("HTTP/1.1 200 OK"), "{}", status);
+    assert!(status.contains("\"ok\":true"), "{}", status);
+    assert!(status.contains(&cli_digest), "状态端点应报出当前产物身份: {}", status);
+    assert!(status.contains("\"issues\":["), "统一响应缺 issues: {}", status);
+    assert!(status.contains("\"warnings\":["), "统一响应缺 warnings: {}", status);
+
+    let post = http_raw(port, "POST", "/api/builds",
+        "{\"trigger\":\"ui\",\"base_url\":\"https://example.com\"}");
+    assert!(post.starts_with("HTTP/1.1 202"), "{}", post);
+    let id = field(&post, "id").expect("触发构建应返回任务 id");
+
+    let mut done = String::new();
+    for _ in 0..40 {
+        done = http_raw(port, "GET", &format!("/api/builds/{}?since=0", id), "");
+        if done.contains("\"state\":\"succeeded\"") || done.contains("\"state\":\"failed\"") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(done.contains("\"state\":\"succeeded\""), "UI 构建应成功: {}", done);
+    assert!(done.contains(&cli_digest), "UI 与 CLI 必须产出同一 digest: {}", done);
+    assert!(done.contains("\"poll\":false"), "终态后应停止轮询: {}", done);
+    assert!(done.contains("\"lines\":["), "轮询应带回日志增量: {}", done);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    fs::remove_dir_all(&p).unwrap();
+}

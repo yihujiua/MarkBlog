@@ -1,8 +1,10 @@
 #[cfg(test)]
 mod tests;
 
+mod api;
 mod build;
 mod config;
+mod ext;
 mod i18n;
 mod post;
 mod serve;
@@ -27,6 +29,9 @@ fn usage() {
          \x20   --json                单行 JSON 报告，供 CI 读取\n\
          \x20 markblog serve         本地预览（默认 8080，产物写 preview/）\n\
          \x20   --port <n>            指定端口\n\
+         \x20 markblog api           控制面后端 API（默认 127.0.0.1:8090）\n\
+         \x20   --port <n>            指定端口（0 = 由系统分配）\n\
+         \x20   --bind <addr>         绑定地址；非 loopback 需 MARKBLOG_TOKEN\n\
          \x20 markblog verify        校验产物，默认严格模式并输出单行 JSON\n\
          \x20   --base-url <url>     期望的部署地址\n\
          \x20   --dir <name>         要校验的产物目录（默认 dist）\n\
@@ -133,6 +138,13 @@ fn run() -> Result<(), String> {
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(8080);
             serve::serve(&root, port)?;
+        }
+        "api" => {
+            let port: u16 = arg_value(&args, "--port")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(8090);
+            let bind = arg_value(&args, "--bind").unwrap_or_else(|| "127.0.0.1".into());
+            api::serve_api(&root, port, &bind)?;
         }
         "new" => {
             let slug = args.get(1).ok_or("用法: markblog new <slug>")?;

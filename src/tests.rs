@@ -1,13 +1,15 @@
 //! 纯函数单元测试：这些函数在架构里位于叶子层，不依赖网络与全局状态。
+use crate::api::{self, ApiState, Request, Task, TaskState};
 use crate::template::fill;
 use crate::util::{
     ascii_slug, digest_dir, is_valid_date, json_str, parse_utc_offset, rfc822_date, sha256_hex,
     today_at,
 };
 use crate::verify;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn sandbox(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("mb-unit-{}-{}", std::process::id(), tag));
@@ -163,4 +165,148 @@ fn utc_offset_parses_and_shifts_date() {
     assert_eq!(today_at(secs, 480), "2026-12-23");
     assert_eq!(today_at(secs, 0), "2026-12-22");
     assert_eq!(today_at(secs, -330), "2026-12-22");
+}
+
+// ---- §8.1 API 契约测试：统一响应 / 错误码 / schema / 轮询 / 鉴权 ----
+
+fn api_state(tag: &str) -> Arc<ApiState> {
+    Arc::new(ApiState::new(&sandbox(&format!("api-{}", tag)), "127.0.0.1"))
+}
+
+fn api_req(method: &str, path: &str) -> Request {
+    Request { method: method.into(), path: path.into(), ..Default::default() }
+}
+
+fn seed(state: &Arc<ApiState>, id: &str, s: TaskState, log: &str) {
+    let p = state.tasks.lock().unwrap().dir.join(format!("{}.log", id));
+    fs::write(&p, log).unwrap();
+    let mut params = BTreeMap::new();
+    params.insert("trigger".into(), "ui".into());
+    state.tasks.lock().unwrap().list.push(Task {
+        id: id.into(), state: s, trigger: "ui".into(), digest: None,
+        error: None, log: p, params,
+    });
+}
+
+#[test]
+fn api_responses_share_one_envelope() {
+    let st = api_state("envelope");
+    for path in ["/api/status", "/api/config", "/api/extensions", "/api/themes",
+                 "/api/i18n", "/api/builds", "/api/content"] {
+        let r = api::dispatch(&st, &api_req("GET", path));
+        assert_eq!(r.status, 200, "{} -> {}", path, r.body);
+        assert!(r.body.starts_with("{\"ok\":"), "{} 缺少 ok: {}", path, r.body);
+        for k in ["\"data\":", "\"issues\":[", "\"warnings\":["] {
+            assert!(r.body.contains(k), "{} 缺少 {}: {}", path, k, r.body);
+        }
+    }
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_errors_are_non_2xx_with_actionable_issues() {
+    let st = api_state("errors");
+    let cases = [
+        (api_req("GET", "/api/nope"), 404),
+        (api_req("POST", "/api/status"), 405),
+        (api_req("PUT", "/api/config"), 501),
+        (api_req("POST", "/api/publish"), 501),
+        (api_req("GET", "/api/content/bad%2fid"), 400),
+    ];
+    for (q, code) in cases {
+        let r = api::dispatch(&st, &q);
+        assert_eq!(r.status, code, "{} {} -> {}", q.method, q.path, r.body);
+        assert!(r.body.starts_with("{\"ok\":false"), "错误必须 ok:false: {}", r.body);
+        assert!(!r.body.contains("\"issues\":[]"), "错误信息要可行动: {}", r.body);
+        assert!(r.body.contains("\"data\":null"), "错误 data 应为 null: {}", r.body);
+        assert!(api::status_line(code).starts_with(&code.to_string()));
+    }
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_config_schema_drives_form_and_cache_key() {
+    let st = api_state("schema");
+    let r = api::dispatch(&st, &api_req("GET", "/api/config"));
+    assert_eq!(r.status, 200);
+    for k in ["\"fields\":[", "\"key\":\"page_size\"", "\"affects_cache\":true",
+              "\"schema_version\":\"1\"", "\"contract_version\":\"1\"", "\"layers\":[",
+              "\"ui-overrides.json\"", "\"sensitive\":false"] {
+        assert!(r.body.contains(k), "schema 缺 {}: {}", k, r.body);
+    }
+    // 敏感项只走环境变量，不进 schema，也不落 UI 表单（§5.6 / N7）
+    assert!(!r.body.contains("\"key\":\"token\""), "token 不应出现在配置 schema 中");
+
+    let cfg = crate::config::Config::default();
+    let keys: Vec<&str> = cfg.cache_affecting().iter().map(|(k, _)| *k).collect();
+    assert!(keys.contains(&"page_size") && keys.contains(&"base_url"));
+    assert_eq!(keys.len(), crate::config::CONFIG_SCHEMA.len(), "影响范围应覆盖全部公开配置");
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_polling_reads_log_by_offset() {
+    let st = api_state("poll");
+    seed(&st, "t0001", TaskState::Running, "queued -> running\n增量缓存命中\n");
+    let mut q = api_req("GET", "/api/builds/t0001");
+    q.query.insert("since".into(), "0".into());
+    let r = api::dispatch(&st, &q);
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("\"lines\":[\"queued -> running\",\"增量缓存命中\"]"), "{}", r.body);
+    assert!(r.body.contains("\"poll\":true"), "运行中应继续轮询: {}", r.body);
+    let off: u64 = r.body.split("\"log_offset\":").nth(1).unwrap()
+        .split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
+    assert!(off > 0);
+
+    // 追加一行后，第二次轮询只拿到新增部分
+    let p = st.tasks.lock().unwrap().dir.join("t0001.log");
+    let mut f = fs::OpenOptions::new().append(true).open(&p).unwrap();
+    use std::io::Write;
+    writeln!(f, "verify ok:true").unwrap();
+    let mut q2 = q.clone();
+    q2.query.insert("since".into(), off.to_string());
+    let r2 = api::dispatch(&st, &q2);
+    assert!(r2.body.contains("\"lines\":[\"verify ok:true\"]"), "增量轮询失败: {}", r2.body);
+    assert!(!r2.body.contains("增量缓存命中"), "不应重复返回旧行");
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_cancel_is_rejected_after_commit_phase() {
+    let st = api_state("cancel");
+    seed(&st, "t0001", TaskState::Queued, "");
+    seed(&st, "t0002", TaskState::Running, "queued -> running\n");
+    let a = api::dispatch(&st, &api_req("DELETE", "/api/builds/t0001"));
+    assert_eq!(a.status, 200);
+    assert!(a.body.contains("\"state\":\"cancelled\""));
+    let b = api::dispatch(&st, &api_req("DELETE", "/api/builds/t0002"));
+    assert_eq!(b.status, 409, "运行/原子提交阶段不可取消: {}", b.body);
+    assert!(b.body.contains("原子提交"), "错误要说明原因: {}", b.body);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+#[test]
+fn api_non_loopback_writes_require_token() {
+    let root = sandbox("api-token");
+    let st = Arc::new(ApiState::new(&root, "0.0.0.0"));
+    let mut q = api_req("POST", "/api/builds");
+    q.body = "{\"trigger\":\"ui\"}".into();
+    let r = api::dispatch(&st, &q);
+    assert_eq!(r.status, 401, "非 loopback 且无凭据必须拒绝: {}", r.body);
+    assert!(r.body.contains("\"ok\":false"));
+    // 读操作不受 token 影响
+    assert_eq!(api::dispatch(&st, &api_req("GET", "/api/config")).status, 200);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn api_request_parser_splits_query_and_headers() {
+    let r = api::parse_request(
+        "GET /api/builds/t0001?since=12 HTTP/1.1\r\nHost: localhost\r\nX-Markblog-Token: abc\r\n\r\n{}",
+    );
+    assert_eq!(r.method, "GET");
+    assert_eq!(r.path, "/api/builds/t0001");
+    assert_eq!(r.query.get("since").unwrap(), "12");
+    assert_eq!(r.headers.get("x-markblog-token").unwrap(), "abc");
+    assert_eq!(r.body, "{}");
 }
