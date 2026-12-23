@@ -14,6 +14,32 @@
 下一版本 `v0.3.0` 对应 M2 退出条件，见 `docs/PROJECT_PLAN.md` §7.2。
 本轮按 §11.2 顺序决断先锁护栏（`v0.3.0` 的写路径留到下一轮），**不打新 tag**。
 另按 §11.3 用实测数据定下写路径第一道兜底的方向（A17），同样不改产品代码。
+随后按 §11.3 排序把三个「展示/计算与事实不符」的缺口一并修掉（补丁性质，不递增版本）。
+
+### Fixed（配置事实一致性 · A17 三条约束落地）
+
+- **缺口 1 · 表单初值是错的**：`GET /api/config` 新增 `effective` 字段，取 `Config::load(root)`
+  的实际生效值；`defaults` 回归"真默认值"语义。配置页表单初值与 diff 基线改用 `effective`。
+  实测 `effective.title="顶层视野"`（与产物 `<title>首页 · 顶层视野</title>` 一致）、
+  `defaults.title="My Blog"`。新增可选字段属兼容扩展，客户端回退到 `defaults` 仍可用，
+  故 `contract_version` 不递增；坏配置不静默回退，返回带路径信息的 500。
+- **缺口 2 · 覆盖链展示值 ≠ 事实**：`src/config.rs` 新增 `effective_layers` / `winner`，
+  只列真正参与取值的层；`/api/status` 的 `config_layers` 与 `winner`、`/api/config` 的
+  `layers` 与 `winner` 全部改为真实值（当前 `["default","blog.toml"]` / `config_layers:2` /
+  `winner:"blog.toml"`）；`control/index.html` 的胜出层改由后端注入 `{{winner}}`；
+  配置页标题改为动态层数，意图性文案标注「待 v0.3.0 落地」。未实现的 5 层不再当事实展示。
+- **缺口 3 · 缓存键两条约束**：`Config::load` 后 `set_base_url` 的顺序本来已是"最终生效值"，
+  真凶是 `input_key` 里 `blog.toml` 的冗余文件指纹——已移除（`Cargo.toml` 指纹保留）。
+  新增 `config::validate_override_keys` 纯函数，并在 `PUT /api/config` 的 501 边界**之前**
+  执行白名单前置校验：非法键 400（可行动错误）、合法键仍 501（不实现写盘）。
+  数据探针前后对比：`base_url` 由「失效(检出)」→「命中」、`probe_unknown` 由「失效」→「命中」，
+  两类假阳性消失；复验判据 **5/5 产物变化全部触发重建（0 漏检）**，7 次重建中 2 次为
+  `affects_cache` 保守失效（`page_size`/`utc_offset`）、1 次正确跳过（`base_url`）。
+- **测量工具自身校准**：`scripts/probe_write_path.py` 的汇总判据由「检出率」改为
+  「产物变化绝不能缓存命中」并加断言——检出率会把正确跳过误判成漏检。
+- **测试**：新增 2 个单测（生效值/真实覆盖链/静态骨架注入、白名单先于 501），
+  更新 `api_config_schema_drives_form_and_cache_key` 的 `effective`/`winner` 断言（更严格，非放宽）。
+  `cargo test` **40/40**（27 单测 + 13 CLI）。
 
 ### Added（数据资产 · 写路径决断依据，A17）
 

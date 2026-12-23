@@ -15,6 +15,31 @@ pub struct ConfigField {
     pub sensitive: bool,
 }
 
+/// 实际生效的配置层（§11.3 / A17）：只列真正参与取值的层，不列设计稿中尚未实现的层。
+/// 控制面 API 无 CLI 覆盖上下文，故不含 "cli"；展示值必须等于事实（A14）。
+pub fn effective_layers(root: &Path) -> Vec<&'static str> {
+    let mut v = vec!["default"];
+    if root.join("blog.toml").is_file() { v.push("blog.toml"); }
+    v
+}
+
+/// 覆盖链胜出层 = 最后一个实际生效层。
+pub fn winner(root: &Path) -> &'static str {
+    effective_layers(root).last().copied().unwrap_or("default")
+}
+
+/// `v0.3.0` 配置回写的 schema 白名单校验（A17）：不在 CONFIG_SCHEMA 的键一律拒绝。
+/// 数据探针显示"文件指纹粗粒度兜底"会把 schema 外键当作配置变更，白名单把回写
+/// 收敛到 8 个已知字段；此函数是纯函数，供写路径直接复用、不依赖回写已落地。
+pub fn validate_override_keys(keys: &[String]) -> Result<(), String> {
+    for k in keys {
+        if !CONFIG_SCHEMA.iter().any(|f| f.key == k) {
+            return Err(format!("配置字段不在 CONFIG_SCHEMA 白名单内: {}", k));
+        }
+    }
+    Ok(())
+}
+
 pub const CONFIG_SCHEMA: &[ConfigField] = &[
     ConfigField { key: "title", ty: "string", group: "site", i18n_key: "cfg_title", affects_cache: true, sensitive: false },
     ConfigField { key: "description", ty: "string", group: "site", i18n_key: "cfg_description", affects_cache: true, sensitive: false },

@@ -294,7 +294,10 @@ fn input_key(root: &Path, opts: &BuildOptions<'_>, cfg: &Config, tpls: &Template
     if tdir != root {
         walk(&tdir, "themes", &mut entries);
     }
-    for f in ["blog.toml", "Cargo.toml"] {
+    // blog.toml 不再指纹：其值已由 cfg.cache_affecting() 覆盖，且 cfg 在 build() 中
+    // 已应用 CLI 覆盖（set_base_url）后再传入，即"最终生效值"（A17）。再对文件做
+    // mtime/len 指纹会把 schema 外键、被覆盖的 base_url 等无关变更变成假阳性重建。
+    for f in ["Cargo.toml"] {
         let p = root.join(f);
         if p.exists() {
             entries.push((f.into(), format!("{}:{}", mtime_stamp(&p),

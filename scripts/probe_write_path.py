@@ -91,11 +91,19 @@ def main():
                   % (key, "命中" if hit else "失效(检出)", "是" if dvar else "否",
                      len(changed), nbytes))
 
-        detected = sum(1 for r in rows if not r[1])
-        varied = sum(1 for r in rows if r[2])
-        print("\n汇总: %d/%d 个字段改动被缓存键检出；%d/%d 改变了产物 digest；"
-              "变化文件数区间 %d–%d"
-              % (detected, len(rows), varied, len(rows),
+        # 正确的判据不是"检出率"，而是"产物变化绝不能缓存命中"（0 漏检）。
+        # 缓存失效但产物不变属 affects_cache 的保守失效；缓存命中且产物不变是正确跳过。
+        rebuilt = [r for r in rows if not r[1]]
+        varied = [r for r in rows if r[2]]
+        conservative = [r for r in rows if not r[1] and not r[2]]
+        correct_skip = [r for r in rows if r[1] and not r[2]]
+        assert all(not r[1] for r in rows if r[2]), \
+            "产物变化却缓存命中 = 漏检: %s" % [r[0] for r in varied if r[1]]
+        print("\n汇总: %d/%d 产物变化全部触发重建（0 漏检）；%d 次重建中 %d 次为保守失效"
+              "（%s）；%d 次正确跳过（%s）；变化文件数区间 %d–%d"
+              % (len(varied), len(varied), len(rebuilt), len(conservative),
+                 ",".join(r[0] for r in conservative), len(correct_skip),
+                 ",".join(r[0] for r in correct_skip),
                  min(r[3] for r in rows), max(r[3] for r in rows)))
 
         # 盲区探针：schema 外字段

@@ -231,7 +231,7 @@ fn api_config_schema_drives_form_and_cache_key() {
     assert_eq!(r.status, 200);
     for k in ["\"fields\":[", "\"key\":\"page_size\"", "\"affects_cache\":true",
               "\"schema_version\":\"1\"", "\"contract_version\":\"1\"", "\"layers\":[",
-              "\"ui-overrides.json\"", "\"sensitive\":false"] {
+              "\"effective\":{", "\"winner\":\"default\"", "\"sensitive\":false"] {
         assert!(r.body.contains(k), "schema 缺 {}: {}", k, r.body);
     }
     // 敏感项只走环境变量，不进 schema，也不落 UI 表单（§5.6 / N7）
@@ -463,4 +463,58 @@ fn gate_registry_is_wired_and_unique() {
                 "{} 缺少门禁标记 {}", name, id);
         }
     }
+}
+
+/// §11.3 缺口 1/2：配置接口必须给出实际生效值与真实覆盖链，
+/// 而不是把 Config::default() 当表单初值、把设计稿的 6 层当事实展示。
+#[test]
+fn config_api_exposes_effective_values_and_real_layers() {
+    let st = api_state("effective");
+    fs::write(st.root.join("blog.toml"),
+        "title = \"顶层视野\"\nauthor = \"binglinli\"\n").unwrap();
+
+    let r = api::dispatch(&st, &api_req("GET", "/api/config"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("\"effective\":{") , "缺少 effective: {}", r.body);
+    let eff = r.body.split("\"effective\":{").nth(1).unwrap().split("},").next().unwrap();
+    assert!(eff.contains("\"title\":\"顶层视野\""), "生效值应来自 blog.toml: {}", eff);
+    assert!(eff.contains("\"author\":\"binglinli\""), "生效值应来自 blog.toml: {}", eff);
+    let def = r.body.split("\"defaults\":{").nth(1).unwrap().split("},").next().unwrap();
+    assert!(def.contains("\"title\":\"My Blog\""), "defaults 应回归真默认值语义: {}", def);
+    assert!(r.body.contains("\"layers\":[\"default\",\"blog.toml\"]"), "{}", r.body);
+    assert!(r.body.contains("\"winner\":\"blog.toml\""), "{}", r.body);
+    assert!(!r.body.contains("ui-overrides.json"), "未实现的层不得当成事实展示: {}", r.body);
+
+    let s = api::dispatch(&st, &api_req("GET", "/api/status"));
+    assert!(s.body.contains("\"config_layers\":2"), "{}", s.body);
+    assert!(s.body.contains("\"winner\":\"blog.toml\""), "{}", s.body);
+
+    // 静态骨架的胜出层也必须由后端注入真实值（A2 同源注入）；用真实项目根取 control/ 资产
+    let real = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let (html, _) = api::control_asset(&real, "/", "127.0.0.1").unwrap();
+    let html = String::from_utf8(html).unwrap();
+    assert!(html.contains("胜出层&nbsp; blog.toml"), "{}", html);
+    assert!(!html.contains("{{winner}}") && !html.contains("ui-overrides.json"), "{}", html);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+/// A17：schema 白名单先于 501 边界执行；非法键返回可行动的 400，合法键仍为骨架 501。
+#[test]
+fn override_keys_are_whitelisted_before_not_implemented() {
+    let st = api_state("whitelist");
+    assert!(crate::config::validate_override_keys(&["title".into(), "page_size".into()]).is_ok());
+    assert!(crate::config::validate_override_keys(&["probe_unknown".into()]).unwrap_err()
+        .contains("CONFIG_SCHEMA 白名单"));
+
+    let mut bad = api_req("PUT", "/api/config");
+    bad.body = "{\"probe_unknown\":\"x\"}".into();
+    let r = api::dispatch(&st, &bad);
+    assert_eq!(r.status, 400, "白名单外的键必须被挡下: {}", r.body);
+    assert!(r.body.contains("白名单"), "{}", r.body);
+
+    let mut good = api_req("PUT", "/api/config");
+    good.body = "{\"title\":\"新标题\"}".into();
+    let r2 = api::dispatch(&st, &good);
+    assert_eq!(r2.status, 501, "合法键仍应落在 v0.3.0 边界: {}", r2.body);
+    fs::remove_dir_all(&st.root).unwrap();
 }

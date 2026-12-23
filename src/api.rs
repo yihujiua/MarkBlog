@@ -10,7 +10,7 @@
 //! 且需秒级日志，或并发客户端持续逼近线程池容量，且已按 D3 完成并发基准评估。
 
 use crate::build::{build, dist_dir, BuildOptions};
-use crate::config::{Config, CONFIG_SCHEMA};
+use crate::config::{self, Config, CONFIG_SCHEMA};
 use crate::ext::{Extensions, CONTRACT_VERSION};
 use crate::serve::{percent_decode, respond};
 use crate::util::json_str;
@@ -241,6 +241,28 @@ fn param(text: &str, key: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
+/// 提取扁平 JSON 对象的键，供配置回写的 schema 白名单**前置校验**使用（A17）。
+/// 只用于"键是否 ∈ CONFIG_SCHEMA"的判定，不承担值解析；值解析仍由 `param` 负责。
+fn json_keys(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'"' {
+            if let Some(j) = text[i + 1..].find('"') {
+                let end = i + 1 + j;
+                if text[end + 1..].trim_start().starts_with(':') {
+                    out.push(text[i + 1..end].to_string());
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn truthy(v: Option<String>) -> bool {
     matches!(v.as_deref(), Some("true") | Some("1"))
 }
@@ -328,29 +350,39 @@ fn status_data(state: &ApiState, digest: &str, issues: &[String], warnings: &[St
         let g = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
         g.list.last().map(|t| t.to_json()).unwrap_or_else(|| "null".into())
     };
+    // 层数与胜出层取实际生效的覆盖链，不再硬编码设计稿的 6 层 / ui-overrides.json（§11.3 / A17）
     format!(
-        "{{\"version\":{},\"digest\":{},\"files\":{},\"links\":{},\"config_layers\":6,\"winner\":{},\"recent_build\":{},\"issues\":{},\"warnings\":{}}}",
-        json_str(API_VERSION), json_str(digest), files, links, json_str("ui-overrides.json"), recent,
+        "{{\"version\":{},\"digest\":{},\"files\":{},\"links\":{},\"config_layers\":{},\"winner\":{},\"recent_build\":{},\"issues\":{},\"warnings\":{}}}",
+        json_str(API_VERSION), json_str(digest), files, links,
+        config::effective_layers(&state.root).len(), json_str(config::winner(&state.root)), recent,
         arr(issues), arr(warnings)
     )
 }
 
-fn schema_data() -> String {
+/// `defaults` 回归"真默认值"语义；`effective` 为覆盖链应用后的**实际生效值**，
+/// 供配置页表单初值与 diff 基线使用（§11.3 缺口 1）。新增可选字段属兼容扩展，
+/// 客户端回退到 `defaults` 仍可工作，故 `contract_version` 不递增。
+fn schema_data(root: &Path) -> Result<String, String> {
     let fields: Vec<String> = CONFIG_SCHEMA.iter().map(|f| format!(
         "{{\"key\":{},\"type\":{},\"group\":{},\"i18n_key\":{},\"affects_cache\":{},\"sensitive\":{}}}",
         json_str(f.key), json_str(f.ty), json_str(f.group), json_str(f.i18n_key),
         f.affects_cache, f.sensitive
     )).collect();
-    let cfg = Config::default();
-    let values: Vec<String> = CONFIG_SCHEMA.iter()
-        .filter_map(|f| cfg.value(f.key).map(|v| format!("{}:{}", json_str(f.key), json_str(&v))))
-        .collect();
-    let layers = r#"["default","blog.toml","theme.toml","MARKBLOG_*","cli","ui-overrides.json"]"#;
-    format!(
-        "{{\"schema_version\":{},\"contract_version\":{},\"fields\":[{}],\"layers\":{},\"defaults\":{{{}}},\"winner\":{}}}",
+    let values = |cfg: &Config| -> Vec<String> {
+        CONFIG_SCHEMA.iter()
+            .filter_map(|f| cfg.value(f.key).map(|v| format!("{}:{}", json_str(f.key), json_str(&v))))
+            .collect()
+    };
+    let default_values = values(&Config::default());
+    // 坏配置不静默回退：与 Config::load 的 fail fast 一致，返回 500 并带路径信息
+    let effective_values = values(&Config::load(root)?);
+    let layers = format!("[{}]", config::effective_layers(root).iter()
+        .map(|s| json_str(s)).collect::<Vec<_>>().join(","));
+    Ok(format!(
+        "{{\"schema_version\":{},\"contract_version\":{},\"fields\":[{}],\"layers\":{},\"defaults\":{{{}}},\"effective\":{{{}}},\"winner\":{}}}",
         json_str("1"), json_str(CONTRACT_VERSION), fields.join(","), layers,
-        values.join(","), json_str("ui-overrides.json")
-    )
+        default_values.join(","), effective_values.join(","), json_str(config::winner(root))
+    ))
 }
 
 fn content_list_data(root: &Path) -> Result<String, String> {
@@ -434,7 +466,8 @@ pub fn control_asset(root: &Path, url_path: &str, bind: &str) -> Option<(Vec<u8>
     if rel == "index.html" {
         let html = String::from_utf8_lossy(&bytes)
             .replace("{{version}}", API_VERSION)
-            .replace("{{mode}}", if is_loopback(bind) { "本机档" } else { "自托管档" });
+            .replace("{{mode}}", if is_loopback(bind) { "本机档" } else { "自托管档" })
+            .replace("{{winner}}", config::winner(root));
         bytes = html.into_bytes();
     }
     Some((bytes, *ctype))
@@ -490,8 +523,14 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
     }
     if p == "/api/config" {
         return match m {
-            "GET" => ok(&schema_data()),
-            "PUT" => not_yet("配置覆盖写（ui-overrides.json）"),
+            "GET" => match schema_data(&state.root) { Ok(d) => ok(&d), Err(e) => err(500, &e) },
+            "PUT" => {
+                // A17 白名单先于 501 边界：写盘尚未落地，但字段约束已生效
+                match config::validate_override_keys(&json_keys(&req.body)) {
+                    Ok(()) => not_yet("配置覆盖写（ui-overrides.json）"),
+                    Err(e) => err(400, &e),
+                }
+            }
             _ => err(405, "/api/config 只接受 GET|PUT"),
         };
     }

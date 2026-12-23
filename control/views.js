@@ -152,7 +152,8 @@ async function config() {
   const r = await call('GET', '/api/config');
   const d = r.data || {};
   const fields = d.fields || [];
-  const defaults = d.defaults || {};
+  // 表单初值与 diff 基线必须是覆盖链应用后的实际生效值，不是 schema 默认值（§11.3 缺口 1）
+  const effective = d.effective || d.defaults || {};
   const layers = d.layers || [];
   const groups = GROUP_ORDER.filter(g => fields.some(f => f.group === g));
   const tabs = [...groups.map(g => [g, GROUP_LABEL[g] || g]), ['extensions', '扩展'], ['security', '安全']];
@@ -172,14 +173,14 @@ async function config() {
         <button class="btn btn-primary" id="cfg-save" type="button">提交覆盖</button></div>
         <div class="diff" id="cfg-diffbox"></div>
       </div>
-      <div class="card"><h2 class="card-title">覆盖链 · 六层（仅配置页展示）</h2>
+      <div class="card"><h2 class="card-title">覆盖链 · ${layers.length} 层实际生效（仅配置页展示）</h2>
         <div class="layers">${layerHtml}</div>
         <div class="note info">胜出层 ${esc(d.winner || '—')}；概览页只保留一行简报</div>
         <div class="note">G3 来源解释在此收口，不扩散到其它页面</div></div>
     </div>
     <div class="hint"><span class="lead warn">安全</span>
       <span>MARKBLOG_TOKEN 由环境变量注入，不进 UI 表单、不落仓库</span>
-      <span>覆盖值写 ui-overrides.json，不回写 blog.toml（D5 / A5）</span></div>`;
+      <span>覆盖值计划写 ui-overrides.json，不回写 blog.toml（D5 / A5 · 待 v0.3.0 落地）</span></div>`;
 
   return { html, mount: () => {
     let group = tabs[0][0];
@@ -198,7 +199,7 @@ async function config() {
       const fs = fields.filter(f => f.group === group);
       box.innerHTML = fs.map(f => `<div class="field">
           <span class="key">${esc(f.key)}</span>
-          <input type="text" data-key="${esc(f.key)}" value="${esc(defaults[keyOf(f)] ?? '')}" spellcheck="false">
+          <input type="text" data-key="${esc(f.key)}" value="${esc(effective[keyOf(f)] ?? '')}" spellcheck="false">
           <span class="source ${f.affects_cache ? 'info' : ''}">${f.affects_cache ? '默认值 · affects_cache' : '默认值 · schema 派生'}</span>
         </div>`).join('') || '<div class="note muted">该分组暂无 schema 字段</div>';
     };
@@ -211,11 +212,11 @@ async function config() {
     });
     document.getElementById('cfg-diff').addEventListener('click', () => {
       const lines = [...box.querySelectorAll('input[data-key]')].flatMap(inp => {
-        const k = inp.dataset.key, before = defaults[k] ?? '', after = inp.value;
+        const k = inp.dataset.key, before = effective[k] ?? '', after = inp.value;
         return before === after ? [] : [`-  ${k} = "${before}"`, `+  ${k} = "${after}"`];
       });
       document.getElementById('cfg-diffbox').textContent = lines.length
-        ? `diff 预览 · 提交前（本地，不落盘）\n${lines.join('\n')}\n   source  ui-overrides.json（待落地）`
+        ? `diff 预览 · 提交前（本地，不落盘）\n${lines.join('\n')}\n   基线  实际生效值（effective）\n   source  ui-overrides.json（待落地）`
         : '无变更 · 与 schema 默认值一致';
     });
     document.getElementById('cfg-save').addEventListener('click', async () => {
