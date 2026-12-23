@@ -513,11 +513,6 @@ fn extensions_data() -> String {
         json_str(CONTRACT_VERSION), items.join(","))
 }
 
-fn not_yet(what: &str) -> Response {
-    err(501, &format!("{} 尚在本里程碑之后的版本落地；当前控制面 v{} 未实现该项（结构化 501 = 待落地）",
-        what, API_VERSION))
-}
-
 /// 控制面前端资产：白名单 + `Component::Normal` + canonicalize 双保险（§4.6 防穿越）。
 /// `index.html` 由 Rust 后端注入版本与部署档位占位符（§4.5 "Rust 后端渲染 HTML 骨架"），
 /// 其余按字节直出。这些资产属于 L3，既不经过 `template::fill`，也不参与 digest。
@@ -604,7 +599,13 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
     if p == "/api/content" {
         return match m {
             "GET" => match content_list_data(&state.root) { Ok(d) => ok(&d), Err(e) => err(500, &e) },
-            "POST" => not_yet("内容新建"),
+            // 写后响应直接走读接口，保证"返回的内容 = 文件里真实的内容"（A14）
+            "POST" => match crate::content::create(&state.root, &req.body) {
+                Ok(id) => match content_item_data(&state.root, &id) {
+                    Ok(d) => ok(&d), Err(e) => err(500, &e),
+                },
+                Err((s, e)) => err(s, &e),
+            },
             _ => err(405, "/api/content 只接受 GET|POST"),
         };
     }
@@ -617,7 +618,16 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
             "GET" => match content_item_data(&state.root, &id) {
                 Ok(d) => ok(&d), Err(e) => err(404, &e),
             },
-            "PUT" | "DELETE" => not_yet("内容修改/删除"),
+            "PUT" => match crate::content::update(&state.root, &id, &req.body) {
+                Ok(()) => match content_item_data(&state.root, &id) {
+                    Ok(d) => ok(&d), Err(e) => err(500, &e),
+                },
+                Err((s, e)) => err(s, &e),
+            },
+            "DELETE" => match crate::content::remove(&state.root, &id) {
+                Ok(()) => ok(&format!("{{\"id\":{},\"deleted\":true}}", json_str(&id))),
+                Err((s, e)) => err(s, &e),
+            },
             _ => err(405, "/api/content/:id 只接受 GET|PUT|DELETE"),
         };
     }
@@ -712,7 +722,9 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
     }
     if p == "/api/publish" {
         return if m != "POST" { err(405, "/api/publish 只接受 POST") }
-            else { not_yet("发布目标适配（E7）") };
+            else { match crate::publish::publish(&state.root, &req.body) {
+                Ok(d) => ok(&d), Err((s, e)) => err(s, &e),
+            } };
     }
     err(404, &format!("未知端点: {} {}", m, p))
 }

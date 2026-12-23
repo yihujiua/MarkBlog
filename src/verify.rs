@@ -103,6 +103,15 @@ fn manifest_digest(text: &str) -> Option<&str> {
     Some(&text[start..end])
 }
 
+/// 从 manifest.json 里取出 base_url 字段：发布门禁以"产物自己记录的部署地址"为身份来源，
+/// 而不是当前配置值——配置可以在构建后被改，产物不会（A14）。
+pub fn manifest_base(text: &str) -> Option<&str> {
+    let key = "\"base_url\":\"";
+    let start = text.find(key)? + key.len();
+    let end = text[start..].find('"')? + start;
+    Some(&text[start..end])
+}
+
 /// 从 base_url 取路径部分（"" 或 "/blog"），与 `Config::base_path` 同义。
 fn base_path_of(base: &str) -> String {
     let after = base.find("://").map(|i| &base[i + 3..]).unwrap_or(base);

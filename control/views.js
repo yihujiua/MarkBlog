@@ -73,9 +73,9 @@ async function overview() {
 
 // ---------------------------------------------------------------- 02 内容
 async function content() {
-  const r = await call('GET', '/api/content');
-  const posts = (r.data && r.data.posts) || [];
-  const rows = posts.map((p, i) => `<div class="tr data" data-id="${esc(p.id)}" data-i="${i}">
+  const first = await call('GET', '/api/content');
+  let posts = (first.data && first.data.posts) || [];
+  const rowsHtml = () => posts.map((p, i) => `<div class="tr data" data-id="${esc(p.id)}" data-i="${i}">
       <span class="td mono">${esc(p.id)}.md</span>
       <span class="td">${esc(p.title)}</span>
       <span class="td mono muted">${esc(p.date)}</span>
@@ -91,50 +91,115 @@ async function content() {
     </div>
     <div class="card"><div class="table">
       <div class="tr head"><span class="td">文件</span><span class="td">标题</span><span class="td">日期</span><span class="td">状态</span></div>
-      <div id="c-rows">${rows}</div>
+      <div id="c-rows">${rowsHtml()}</div>
     </div></div>
-    <div class="card" id="c-preview"><h2 class="card-title">frontmatter 预览</h2>
-      <div class="note muted">点击列表中的文章查看只读 frontmatter（内容写接口尚未落地，返回结构化 501）。</div></div>
+    <div class="row">
+      <div class="card" style="flex:1 1 400px" id="c-preview"><h2 class="card-title">frontmatter 预览</h2>
+        <div id="c-preview-body"><div class="note muted">点击列表中的文章查看只读 frontmatter，再进入编辑或删除。</div></div></div>
+      <div class="card" style="flex:1 1 400px"><h2 class="card-title">编辑器 · 文件层 CRUD</h2>
+        <div id="c-editor"><div class="note muted">点「新建文章」或预览里的「编辑」开始写作；保存即触发 Post::validate。</div></div></div>
+    </div>
     <div class="hint"><span class="lead">写时门禁</span>
       <span>Post::validate / CONFIG_SCHEMA / 严格 fill，fail fast 且报错含完整路径</span>
-      <span>slug 全站唯一入口 ascii_slug</span></div>`;
+      <span>slug 全站唯一入口 ascii_slug · id 由文件名派生且稳定</span></div>`;
   return { html, mount: () => {
-    const postsLocal = posts;
     let onlyDrafts = false;
     const rowsEl = document.getElementById('c-rows');
+    const preview = document.getElementById('c-preview-body');
+    const editor = document.getElementById('c-editor');
     const paint = () => {
       const q = document.getElementById('c-search').value.toLowerCase();
       [...rowsEl.querySelectorAll('.tr.data')].forEach(el => {
-        const p = postsLocal[Number(el.dataset.i)];
+        const p = posts[Number(el.dataset.i)];
         if (!p) return;
         const hit = (p.id + ' ' + p.title).toLowerCase().includes(q);
-        const draftOk = !onlyDrafts || p.draft;
-        el.style.display = hit && draftOk ? '' : 'none';
+        el.style.display = hit && (!onlyDrafts || p.draft) ? '' : 'none';
       });
     };
+    const reload = async () => {
+      const r = await call('GET', '/api/content');
+      if (r.ok) { posts = (r.data && r.data.posts) || []; rowsEl.innerHTML = rowsHtml(); paint(); }
+      else toast(actionable(r), 'err');
+    };
+    const clearEditor = () => { editor.innerHTML = '<div class="note muted">点「新建文章」或预览里的「编辑」开始写作；保存即触发 Post::validate。</div>'; };
+
+    const showPreview = p => {
+      const tags = (p.tags || []).map(t => `"${esc(t)}"`).join(', ');
+      const lines = ['+++', `title = "${esc(p.title)}"`, `date = "${esc(p.date)}"`,
+        `description = "${esc(p.description)}"`, `tags = [${tags}]`, `draft = ${!!p.draft}`, '+++'];
+      preview.innerHTML = `<div class="registry">${lines.map((l, i) => `<span class="${i === 0 || i === lines.length - 1 ? 'info' : 'muted'}">${l}</span>`).join('<br>')}</div>
+        <div class="note">正文：${esc(String(p.body_md || '').split('\n').filter(Boolean).slice(0, 2).join(' / ').slice(0, 120) || '（空）')}</div>
+        <div class="actions" style="margin-top:10px">
+          <button class="btn btn-secondary" id="c-edit" type="button">编辑</button>
+          <button class="btn btn-ghost" id="c-del" type="button">删除</button></div>
+        <div class="note ok">保存触发 schema 校验；非法日期 / 空标签 / 重复 slug 立即拒绝</div>`;
+      document.getElementById('c-edit').addEventListener('click', () => showEditor('edit', p));
+      document.getElementById('c-del').addEventListener('click', async () => {
+        if (!window.confirm(`删除 ${p.id}.md？该操作不可撤销。`)) return;
+        const r = await call('DELETE', '/api/content/' + encodeURIComponent(p.id));
+        if (report(r, '文章已删除')) {
+          await reload(); clearEditor();
+          preview.innerHTML = '<div class="note muted">文章已删除，点击列表中的其他文章查看。</div>';
+        }
+      });
+    };
+
+    // 字段 ↔ 控件 id 映射：键用标识符而非字符串字面量，
+    // 避免与 /api/config 的 CONFIG_SCHEMA 字段清单在前端硬编码处混淆（G-CONTROL-ISOLATION）。
+    const K = { title: 'e-title', date: 'e-date', description: 'e-desc',
+      tags: 'e-tags', draft: 'e-draft', body_md: 'e-body' };
+    const keyOf = id => Object.keys(K).find(k => K[k] === id);
+    const showEditor = (mode, p) => {
+      const v = id => { const k = keyOf(id); return esc(p && k ? (p[k] ?? '') : ''); };
+      const isNew = mode === 'new';
+      editor.innerHTML = `<div class="editor">
+        <div class="grid">
+          <label>标题<input class="input" id="e-title" value="${v('e-title')}"></label>
+          ${isNew ? '<label>slug（留空由标题派生）<input class="input" id="e-slug" placeholder="my-first-post"></label>' : ''}
+          <label>日期 YYYY-MM-DD<input class="input" id="e-date" value="${v('e-date')}" placeholder="留空取本地时区今天"></label>
+          <label>状态<select class="input" id="e-draft">
+            <option value="true" ${!p || p.draft ? 'selected' : ''}>draft</option>
+            <option value="false" ${p && !p.draft ? 'selected' : ''}>published</option></select></label>
+          <label style="grid-column:1/-1">摘要<input class="input" id="e-desc" value="${v('e-desc')}"></label>
+          <label style="grid-column:1/-1">标签（逗号分隔）<input class="input" id="e-tags" value="${esc(p ? (p.tags || []).join(', ') : '')}"></label>
+        </div>
+        <label>Markdown 正文<textarea class="input" id="e-body" placeholder="# 标题">${v('e-body')}</textarea></label>
+        <div class="actions"><button class="btn btn-primary" id="e-save" type="button">${isNew ? '创建草稿' : '保存修改'}</button>
+          <button class="btn btn-ghost" id="e-cancel" type="button">取消</button></div>
+        <div class="note muted">${isNew ? '新建默认 draft；slug 与文件名同源。' : '字段级覆盖：未填写的字段保留现值；id 不随日期变化。'}</div>
+      </div>`;
+      document.getElementById('e-cancel').addEventListener('click', clearEditor);
+      document.getElementById('e-save').addEventListener('click', async () => {
+        const val = id => document.getElementById(id).value;
+        const payload = {
+          title: val('e-title'), date: val('e-date'), description: val('e-desc'),
+          tags: val('e-tags'), draft: val('e-draft'), body_md: val('e-body'),
+        };
+        if (isNew) payload.slug = val('e-slug');
+        const path = isNew ? '/api/content' : '/api/content/' + encodeURIComponent(p.id);
+        const r = await call(isNew ? 'POST' : 'PUT', path, payload);
+        if (!report(r, isNew ? '草稿已创建' : '修改已保存')) return;
+        await reload();
+        clearEditor();
+        // 写后响应即读接口的内容，直接用于预览，保证展示值等于事实（A14）
+        if (r.data) showPreview(r.data);
+        refreshStatus();
+      });
+    };
+
     document.getElementById('c-search').addEventListener('input', paint);
     document.getElementById('c-filter').addEventListener('click', e => {
       onlyDrafts = !onlyDrafts;
       e.target.textContent = onlyDrafts ? '仅草稿' : '全部状态';
       paint();
     });
+    document.getElementById('c-new').addEventListener('click', () => showEditor('new'));
     rowsEl.addEventListener('click', async e => {
       const tr = e.target.closest('.tr.data');
       if (!tr || !tr.dataset.id) return;
       const one = await call('GET', '/api/content/' + encodeURIComponent(tr.dataset.id));
-      const box = document.getElementById('c-preview');
-      if (!one.ok) { box.innerHTML = `<h2 class="card-title">frontmatter 预览</h2><div class="note err">${esc(actionable(one))}</div>`; return; }
-      const p = one.data;
-      const tags = (p.tags || []).map(t => `"${esc(t)}"`).join(', ');
-      const lines = ['+++', `title = "${esc(p.title)}"`, `date = "${esc(p.date)}"`,
-        `description = "${esc(p.description)}"`, `tags = [${tags}]`, `draft = ${!!p.draft}`, '+++'];
-      box.innerHTML = `<h2 class="card-title">frontmatter 预览 · ${esc(tr.dataset.id)}.md</h2>
-        <div class="registry">${lines.map((l, i) => `<span class="${i === 0 || i === lines.length - 1 ? 'info' : 'muted'}">${l}</span>`).join('<br>')}</div>
-        <div class="note ok">保存触发 schema 校验；非法日期 / 空标签 / 重复 slug 立即拒绝</div>`;
-    });
-    document.getElementById('c-new').addEventListener('click', async () => {
-      const r2 = await call('POST', '/api/content', { title: '未命名草稿' });
-      report(r2, '草稿已创建');
+      if (!one.ok) { preview.innerHTML = `<div class="note err">${esc(actionable(one))}</div>`; return; }
+      showPreview(one.data);
     });
   } };
 }
@@ -375,7 +440,11 @@ async function build() {
     });
     document.getElementById('b-publish').addEventListener('click', async () => {
       const r2 = await call('POST', '/api/publish', { target: 'dist' });
-      report(r2, '发布完成（已通过 verify + digest 断言）');
+      if (report(r2, '发布完成（已通过 verify + digest 断言）')) {
+        const d = r2.data || {};
+        append([`发布 ${d.adapter} -> ${d.dir}`,
+          `digest ${d.digest} · files ${d.files} · links ${d.links} · base_url ${d.base_url}`]);
+      }
     });
     document.getElementById('b-cancel').addEventListener('click', async () => {
       if (!activeId) { toast('当前无进行中任务', 'warn'); return; }
@@ -437,9 +506,10 @@ async function reportPage() {
       <div class="note">来源由后端 trace 派生；配置页负责解释，报告页负责留痕，互不干扰（G3）</div></div>
     <div class="card"><h2 class="card-title">后端 API 速查 · 统一响应 { ok, data, issues[], warnings[] }</h2>
       <div class="registry">GET  /api/status　　　　·  GET|PUT  /api/config<br>
-        GET|POST  /api/content　·  POST|GET  /api/builds<br>
+        GET|POST  /api/content　·  GET|PUT|DELETE  /api/content/:id<br>
+        POST|GET  /api/builds　·  GET|DELETE  /api/builds/:id<br>
         GET  /api/reports/:id　·  GET  /api/themes  /i18n  /extensions<br>
-        POST /api/publish　　　 ·  未落地项返回结构化 501</div></div>`;
+        POST /api/publish　　　 ·  未注册发布目标返回结构化 501</div></div>`;
   return { html, mount: () => {} };
 }
 

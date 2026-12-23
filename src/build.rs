@@ -192,7 +192,7 @@ fn archive_content(tpls: &Templates, posts: &[Post], i18n: &I18n, r: &dyn Render
     Ok((tfill(tpls.archive(), &v, i18n, r)?, by_year.len()))
 }
 
-fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
+pub fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
     if !src.exists() {
         return Ok(());
     }
@@ -219,7 +219,7 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
 /// 原子提交：Windows 上 rename 不能覆盖已存在的目录，
 /// 故先把旧产物挪到 *.old，再把 staging 挪到目标；失败则回滚旧产物。
 /// 崩溃恢复：目标不存在但备份存在时，先恢复备份（那是唯一剩下的旧产物）。
-fn commit(backup: &Path, staging: &Path, out: &Path) -> Result<(), String> {
+pub fn commit(backup: &Path, staging: &Path, out: &Path) -> Result<(), String> {
     if !out.exists() && backup.exists() {
         fs::rename(backup, out).map_err(|e| format!("恢复上次崩溃的备份失败: {}", e))?;
     }

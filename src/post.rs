@@ -91,7 +91,8 @@ pub fn markdown_to_html(md: &str) -> String {
 }
 
 /// 文件名 -> slug：`2026-12-22-hello.md` => `hello`，再统一 ASCII 规范化。
-fn slug_from_path(path: &Path) -> String {
+/// 公开给控制面写路径：id 就是文件名派生的 slug，二者必须同源（A14 展示值等于事实）。
+pub fn slug_from_path(path: &Path) -> String {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -198,6 +199,19 @@ impl Post {
             .collect();
         plain
     }
+}
+
+/// 按 slug 反查 posts/ 下的源文件。id 来自 URL，已由 dispatch 做单层片段校验；
+/// 与 `load_posts` 共用 `slug_from_path`，避免写路径自己发明一套 id → 文件的映射。
+pub fn find_path(root: &Path, id: &str) -> Option<PathBuf> {
+    let dir = root.join("posts");
+    let mut hits: Vec<PathBuf> = fs::read_dir(&dir).ok()?.flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+        .filter(|p| slug_from_path(p) == id)
+        .collect();
+    hits.sort();
+    hits.into_iter().next()
 }
 
 /// 扫描 posts/ 下的所有 .md，按日期倒序（日期相同则按文件名倒序）。

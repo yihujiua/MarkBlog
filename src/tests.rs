@@ -210,7 +210,8 @@ fn api_errors_are_non_2xx_with_actionable_issues() {
         (api_req("GET", "/api/nope"), 404),
         (api_req("POST", "/api/status"), 405),
         (api_req("PUT", "/api/config"), 400), // 空请求体 = 校验失败，不是"待落地"
-        (api_req("POST", "/api/publish"), 501),
+        (api_req("POST", "/api/publish"), 409), // 发布门禁已落地：默认目标给真实判定，不再待落地
+        (api_body("POST", "/api/publish", "{\"target\":\"github-pages\"}"), 501), // 仅未注册适配器仍待落地
         (api_req("GET", "/api/content/bad%2fid"), 400),
     ];
     for (q, code) in cases {
@@ -635,5 +636,105 @@ fn api_config_trace_is_machine_readable() {
     let s = api::dispatch(&st, &api_req("GET", "/api/status"));
     assert!(s.body.contains("\"config_layers\":3") && s.body.contains("\"winner\":\"ui-overrides.json\""),
         "状态面也要反映真实覆盖链: {}", s.body);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+// ---- 内容写路径与发布门禁：501 收口后的契约 ----
+
+fn api_body(method: &str, path: &str, body: &str) -> Request {
+    let mut r = api_req(method, path);
+    r.body = body.into();
+    r
+}
+
+/// 写路径端到端：POST → GET → PUT → GET → DELETE，且每一步都以文件为事实来源（A14）。
+#[test]
+fn api_content_crud_roundtrip() {
+    let st = api_state("content-crud");
+    let create = api::dispatch(&st, &api_body("POST", "/api/content",
+        "{\"title\":\"顶层视野\",\"slug\":\"Vision 2026\",\"date\":\"2026-12-23\",\"tags\":\"rust,博客\",\"body_md\":\"# 含\\\"引号\\\"\\n正文\"}"));
+    assert_eq!(create.status, 200, "{}", create.body);
+    assert!(create.body.contains("\"id\":\"vision-2026\""), "id 由文件名派生: {}", create.body);
+    assert!(create.body.contains("\"draft\":true"), "新建默认草稿: {}", create.body);
+    let file = st.root.join("posts/2026-12-23-vision-2026.md");
+    assert!(file.is_file(), "必须真实落盘: {}", file.display());
+    let raw = fs::read_to_string(&file).unwrap();
+    assert!(raw.starts_with("+++\n") && raw.contains("\"博客\"") && raw.contains("draft = true"),
+        "frontmatter 应可读且 roundtrip: {}", raw);
+
+    let one = api::dispatch(&st, &api_req("GET", "/api/content/vision-2026"));
+    assert_eq!(one.status, 200, "{}", one.body);
+    assert!(one.body.contains("顶层视野") && one.body.contains("引号") && one.body.contains("博客"));
+
+    let put = api::dispatch(&st, &api_body("PUT", "/api/content/vision-2026",
+        "{\"title\":\"改后的标题\",\"draft\":\"false\",\"body_md\":\"## 新正文\\n含换行\"}"));
+    assert_eq!(put.status, 200, "{}", put.body);
+    assert!(put.body.contains("改后的标题") && put.body.contains("\"draft\":false"));
+    assert!(put.body.contains("2026-12-23") && put.body.contains("rust"),
+        "未给出的字段保留原值（A20 字段级覆盖）: {}", put.body);
+    let raw2 = fs::read_to_string(&file).unwrap();
+    assert!(raw2.contains("## 新正文") && !raw2.contains("顶层视野"), "正文与标题已替换: {}", raw2);
+    assert!(file.is_file(), "id 稳定，文件名不随 date 变化");
+
+    let list = api::dispatch(&st, &api_req("GET", "/api/content"));
+    assert!(list.body.contains("\"id\":\"vision-2026\"") && list.body.contains("改后的标题"));
+
+    let del = api::dispatch(&st, &api_req("DELETE", "/api/content/vision-2026"));
+    assert_eq!(del.status, 200, "{}", del.body);
+    assert!(del.body.contains("\"deleted\":true"));
+    assert!(!file.exists(), "删除后文件必须消失");
+    let gone = api::dispatch(&st, &api_req("GET", "/api/content/vision-2026"));
+    assert_eq!(gone.status, 404);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+/// A18：输入错误给 400 且文案可行动；冲突 409、不存在 404；坏输入绝不落盘。
+#[test]
+fn api_content_bad_inputs_are_actionable() {
+    let st = api_state("content-bad");
+    let r = api::dispatch(&st, &api_body("POST", "/api/content", "{\"unknown\":\"x\"}"));
+    assert_eq!(r.status, 400);
+    assert!(r.body.contains("白名单"), "{}", r.body);
+    assert_eq!(api::dispatch(&st, &api_body("POST", "/api/content", "{\"title\":\"\"}")).status, 400);
+    let bad_date = api::dispatch(&st, &api_body("POST", "/api/content",
+        "{\"title\":\"x\",\"date\":\"2026-13-40\"}"));
+    assert_eq!(bad_date.status, 400);
+    assert!(bad_date.body.contains("date"), "{}", bad_date.body);
+    assert_eq!(api::dispatch(&st, &api_body("POST", "/api/content",
+        "{\"title\":\"x\",\"draft\":\"yes\"}")).status, 400);
+    assert_eq!(api::dispatch(&st, &api_body("POST", "/api/content", "{\"title\":7}")).status, 400,
+        "扁平格式的值一律字符串");
+    let leaked = fs::read_dir(st.root.join("posts")).ok()
+        .map(|rd| rd.flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("md")).count())
+        .unwrap_or(0);
+    assert_eq!(leaked, 0, "坏输入不应产生文章文件");
+
+    let ok = api::dispatch(&st, &api_body("POST", "/api/content", "{\"title\":\"x\",\"slug\":\"dup\"}"));
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    let dup = api::dispatch(&st, &api_body("POST", "/api/content", "{\"title\":\"y\",\"slug\":\"dup\"}"));
+    assert_eq!(dup.status, 409, "{}", dup.body);
+    let ren = api::dispatch(&st, &api_body("PUT", "/api/content/dup", "{\"slug\":\"rename\"}"));
+    assert_eq!(ren.status, 400);
+    assert!(ren.body.contains("id 由文件名派生"), "{}", ren.body);
+    assert_eq!(api::dispatch(&st, &api_req("DELETE", "/api/content/nope")).status, 404);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+/// 501 只在"适配器未注册"时出现（A18）；四个已声明写路径全部收口，不再返回待落地。
+#[test]
+fn api_publish_501_is_only_for_unregistered_adapters() {
+    let st = api_state("publish-501");
+    let r = api::dispatch(&st, &api_body("POST", "/api/publish", "{\"target\":\"github-pages\"}"));
+    assert_eq!(r.status, 501, "{}", r.body);
+    assert!(r.body.contains("待落地"), "{}", r.body);
+    assert_eq!(api::dispatch(&st, &api_body("POST", "/api/publish", "{\"bogus\":\"x\"}")).status, 400);
+
+    let c = api::dispatch(&st, &api_body("POST", "/api/content", "{\"title\":\"收口\"}"));
+    assert_ne!(c.status, 501, "{}", c.body);
+    assert_eq!(api::dispatch(&st, &api_body("PUT", "/api/content/nope", "{\"title\":\"改\"}")).status, 404);
+    assert_eq!(api::dispatch(&st, &api_req("DELETE", "/api/content/nope")).status, 404);
+    let p = api::dispatch(&st, &api_body("POST", "/api/publish", "{\"target\":\"dist\"}"));
+    assert_ne!(p.status, 501, "发布门禁应给出真实判定而非待落地: {}", p.body);
     fs::remove_dir_all(&st.root).unwrap();
 }

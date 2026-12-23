@@ -11,8 +11,55 @@
 
 ## [Unreleased]
 
-下一版本 `v0.4.0` 对应 M3 扩展体系，见 `docs/PROJECT_PLAN.md` §7.2。
-`v0.3.0` 已完成 M2 退出条件并发布附注 tag；本小节暂无待发布变更。
+下一版本 `v0.5.0` 对应 M3 扩展体系，见 `docs/PROJECT_PLAN.md` §7.2。
+`v0.4.0` 已完成写路径收口并发布附注 tag；本小节暂无待发布变更。
+
+## [0.4.0] - 2026-12-23
+
+写路径收口。**产物 digest 与 `v0.1.0` 逐字节一致**——`dist` 上线态 16 文件 / 106 链接 /
+`d06d4ef2…` 未变。四个结构化 501 全部收口为真实写路径：内容文件层 CRUD 与发布门禁
+（local-copy 适配器）。A19 优先级契约按用户决断**先由测试锁住**，文档随后复述。
+
+### Added（内容写路径 · A20）
+
+- `src/content.rs`：`POST /api/content`、`PUT|DELETE /api/content/:id`。请求体复用
+  `parse_override_json` 的扁平字符串对象格式 + `CONTENT_FIELDS` 白名单；写前经
+  `Post::read` + `Post::validate`（fail fast、报错带路径），提交走暂存 → 备份 → rename → 回滚。
+- `post::slug_from_path` / `post::find_path` 公开：id 由文件名派生且稳定，PUT 不改文件名；
+  PUT 为**字段级覆盖**（未给字段保留现值），避免漏字段清空正文（A20）。
+- 写后响应直接调用读接口 `content_item_data`，展示值等于文件事实（A14）；
+  400 校验失败 / 409 slug 冲突 / 404 文章不存在，文案可行动（A18）。
+
+### Added（发布门禁 · E7 第一实现）
+
+- `src/publish.rs`：`POST /api/publish` 对 `dist/` 跑 `verify::check(..., strict=true)`，
+  不通过返回 409 且**绝不复制**；通过后由 local-copy 适配器经 `build::commit` 原子落到
+  `publish/<target>/`。
+- 部署地址优先级 `body.base_url > manifest.base_url > Config::load`（与 A19 同构），
+  本地地址直接拒绝；发布身份取 verify digest，不重算（G7）。
+- `build::copy_dir` / `build::commit` 公开复用，`verify::manifest_base` 提供产物身份来源；
+  新目录不进 `input_key` 指纹、不进产物面。
+
+### Added（前端与测试）
+
+- 内容页：frontmatter 预览 + 编辑器（新建 / 编辑 / 删除 / 搜索过滤），构建页发布后回显
+  适配器、目录、digest、files、links；报告页 API 速查同步。
+- 新增 3 个单测（CRUD roundtrip / 坏输入可行动 / 501 仅未注册适配器）与 2 个 CLI 集成测试
+  （`cli_base_url_wins_over_ui_override_layer`、`content_write_and_publish_over_wire`）。
+  `cargo test` **50/50**（34 单测 + 16 CLI）、`ci.sh` **7 步全绿**、零警告。
+- `gates.json` 注册 6 个新测试名，元门禁 7 门禁 / 18 回归测试四方一致仍成立（A16）。
+
+### Changed
+
+- `api.rs` 移除 `not_yet` 501 骨架分派；旧 `api_errors_are_non_2xx_with_actionable_issues`
+  中 3 处「501 骨架边界」断言更新为写路径新契约（空 `/api/publish` 现为真实门禁判定 409）。
+- `Cargo.toml` 0.3.0 → 0.4.0；计划书新增 A19/A20 与 §11.5，版本路线顺延
+  （扩展体系 → `v0.5.0`、发布编排 → `v0.6.0`）。
+
+### 已知边界
+
+- 未注册的远程发布目标（E7 远程适配器）仍返回结构化 501「待落地」；E3–E8 扩展点契约、
+  报告可视化留 `v0.5.0` / `v0.6.0`。501 与 400 的信任含义不合并（A18）。
 
 ## [0.3.0] - 2026-12-23
 

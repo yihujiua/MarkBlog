@@ -486,3 +486,115 @@ fn config_override_changes_built_output() {
     assert_eq!(d0, d2, "覆盖层消失后产物应回到基线（缓存键取最终生效值）");
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// 优先级契约（A19）：覆盖链 default → blog.toml → ui-overrides.json → CLI --base-url。
+/// 先用测试把行为锁住，再由文档复述：CLI 是最后叠加的临时覆盖，不落文件、
+/// 不改变覆盖链展示，只影响最终生效值、产物身份与缓存键（A17 / A14）。
+/// 回归防线：把 set_base_url 挪到 Config::load 之前、或让覆盖层反向压过 CLI，此测试立刻红。
+#[test]
+fn cli_base_url_wins_over_ui_override_layer() {
+    let p = setup("cli-wins");
+    fs::write(p.join("ui-overrides.json"), "{\"base_url\":\"https://ui.example.com/blog\"}").unwrap();
+
+    let cli = run(&p, &["build", "--base-url", "https://cli.example.com", "--json"]);
+    assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+    let d_cli = field(&String::from_utf8_lossy(&cli.stdout), "digest").unwrap();
+    let manifest = fs::read_to_string(p.join("dist/manifest.json")).unwrap();
+    assert!(manifest.contains("https://cli.example.com"), "CLI 覆盖必须胜出: {}", manifest);
+    assert!(!manifest.contains("ui.example.com"), "UI 层不得反向压过 CLI: {}", manifest);
+    let idx = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(!idx.contains("/blog/"), "UI 层的 base_path 不得渗透进产物");
+
+    // 缓存键取"最终生效值"：相同 CLI 值重复构建必须命中增量，不被静态覆盖层带偏
+    let again = run(&p, &["build", "--base-url", "https://cli.example.com", "--json"]);
+    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
+    assert!(String::from_utf8_lossy(&again.stdout).contains("\"incremental_hit\":true"),
+        "缓存键应以最终生效值为准: {}", String::from_utf8_lossy(&again.stdout));
+
+    // 拿掉 CLI 覆盖，UI 覆盖层才成为胜出层：base_path=/blog 前缀进入产物
+    let ui = run(&p, &["build", "--json"]);
+    assert!(ui.status.success(), "{}", String::from_utf8_lossy(&ui.stderr));
+    let d_ui = field(&String::from_utf8_lossy(&ui.stdout), "digest").unwrap();
+    assert_ne!(d_cli, d_ui, "两种最终生效值必须产生不同产物身份");
+    let manifest2 = fs::read_to_string(p.join("dist/manifest.json")).unwrap();
+    assert!(manifest2.contains("https://ui.example.com/blog"), "UI 层应生效: {}", manifest2);
+    let idx2 = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(idx2.contains("/blog/"), "子路径部署语义应生效");
+
+    // verify 与 build 共用同一优先级：Config::load 后再 set_base_url
+    let vr_ui = run(&p, &["verify"]);
+    assert!(vr_ui.status.success(), "{}", String::from_utf8_lossy(&vr_ui.stderr));
+    assert!(String::from_utf8_lossy(&vr_ui.stdout).contains(&d_ui), "verify 与 UI 产物同一 digest");
+    let back = run(&p, &["build", "--base-url", "https://cli.example.com", "--json"]);
+    assert!(back.status.success(), "{}", String::from_utf8_lossy(&back.stderr));
+    let vr_cli = run(&p, &["verify", "--base-url", "https://cli.example.com"]);
+    assert!(vr_cli.status.success(), "{}", String::from_utf8_lossy(&vr_cli.stderr));
+    assert!(String::from_utf8_lossy(&vr_cli.stdout).contains(&d_cli), "verify 与 CLI 产物同一 digest");
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// 内容写路径与发布门禁的 HTTP 端到端：真实服务 + 真实产物。
+/// 验证 501 收口、写后可读、发布严格 verify 不通过绝不复制、发布身份链与构建一致。
+#[test]
+fn content_write_and_publish_over_wire() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let p = setup("write-wire");
+    let cli = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+    let digest = field(&String::from_utf8_lossy(&cli.stdout), "digest").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .args(["api", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn().unwrap();
+    let mut line = String::new();
+    let mut banner_out = BufReader::new(child.stdout.take().unwrap());
+    banner_out.read_line(&mut line).unwrap();
+    let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
+        .split('/').next().unwrap().parse().unwrap();
+
+    let c = http_raw(port, "POST", "/api/content",
+        "{\"title\":\"HTTP 草稿\",\"slug\":\"wire-post\",\"date\":\"2026-12-23\",\"tags\":\"rust\"}");
+    assert!(c.starts_with("HTTP/1.1 200"), "{}", c);
+    assert!(c.contains("\"id\":\"wire-post\""), "{}", c);
+    let g = http_raw(port, "GET", "/api/content/wire-post", "");
+    assert!(g.starts_with("HTTP/1.1 200") && g.contains("HTTP 草稿"), "{}", g);
+    let u = http_raw(port, "PUT", "/api/content/wire-post", "{\"title\":\"已改\",\"draft\":\"false\"}");
+    assert!(u.starts_with("HTTP/1.1 200") && u.contains("已改"), "{}", u);
+    let d = http_raw(port, "DELETE", "/api/content/wire-post", "");
+    assert!(d.starts_with("HTTP/1.1 200") && d.contains("\"deleted\":true"), "{}", d);
+    let gone = http_raw(port, "GET", "/api/content/wire-post", "");
+    assert!(gone.starts_with("HTTP/1.1 404"), "{}", gone);
+    let bad = http_raw(port, "POST", "/api/content", "{\"title\":\"\"}");
+    assert!(bad.starts_with("HTTP/1.1 400"), "{}", bad);
+    assert!(p.join("posts/2026-12-23-wire-post.md").exists() == false, "删除后文件应消失");
+
+    // 发布：严格 verify 通过才调用本地目录复制适配器
+    let pubr = http_raw(port, "POST", "/api/publish", "{\"target\":\"dist\"}");
+    assert!(pubr.starts_with("HTTP/1.1 200"), "{}", pubr);
+    assert!(pubr.contains("\"adapter\":\"local-copy\""), "{}", pubr);
+    assert!(pubr.contains(&digest), "发布身份必须等于构建 digest: {}", pubr);
+    assert!(p.join("publish/dist/index.html").is_file(), "发布目录应含产物");
+    assert_eq!(fs::read(p.join("publish/dist/index.html")).unwrap(),
+        fs::read(p.join("dist/index.html")).unwrap(), "发布目录应与候选产物逐字节一致");
+
+    // 篡改候选产物 → verify 不通过 → 409，且不触碰已发布目录
+    let before = fs::read(p.join("publish/dist/index.html")).unwrap();
+    fs::write(p.join("dist/index.html"), "tampered").unwrap();
+    let refused = http_raw(port, "POST", "/api/publish", "{\"target\":\"dist\"}");
+    assert!(refused.starts_with("HTTP/1.1 409"), "{}", refused);
+    assert_eq!(fs::read(p.join("publish/dist/index.html")).unwrap(), before,
+        "verify 不通过绝不复制任何文件");
+
+    // 未注册适配器仍保留结构化 501（A18）
+    let far = http_raw(port, "POST", "/api/publish", "{\"target\":\"github-pages\"}");
+    assert!(far.starts_with("HTTP/1.1 501"), "{}", far);
+    assert!(far.contains("待落地"), "{}", far);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    fs::remove_dir_all(&p).unwrap();
+}
