@@ -378,11 +378,81 @@ fn schema_data(root: &Path) -> Result<String, String> {
     let effective_values = values(&Config::load(root)?);
     let layers = format!("[{}]", config::effective_layers(root).iter()
         .map(|s| json_str(s)).collect::<Vec<_>>().join(","));
+    let trace = trace_data(root)?;
     Ok(format!(
-        "{{\"schema_version\":{},\"contract_version\":{},\"fields\":[{}],\"layers\":{},\"defaults\":{{{}}},\"effective\":{{{}}},\"winner\":{}}}",
+        "{{\"schema_version\":{},\"contract_version\":{},\"fields\":[{}],\"layers\":{},\"defaults\":{{{}}},\"effective\":{{{}}},\"winner\":{},\"trace\":{}}}",
         json_str("1"), json_str(CONTRACT_VERSION), fields.join(","), layers,
-        default_values.join(","), effective_values.join(","), json_str(config::winner(root))
+        default_values.join(","), effective_values.join(","), json_str(config::winner(root)), trace
     ))
+}
+
+/// 覆盖链报告（G3 / M2 退出条件）：每层显式设置的字段值 + 每个字段的最终来源层。
+/// 完全由 `config::layer_values` 派生，前端不自行推导来源（A2 同源思路）。
+fn trace_data(root: &Path) -> Result<String, String> {
+    let lv = config::layer_values(root)?;
+    let layers: Vec<String> = lv.iter().map(|(name, vals)| {
+        let obj = vals.iter().map(|(k, v)| format!("{}:{}", json_str(k), json_str(v)))
+            .collect::<Vec<_>>().join(",");
+        format!("{{\"layer\":{},\"values\":{{{}}}}}", json_str(name), obj)
+    }).collect();
+    let sources: Vec<String> = CONFIG_SCHEMA.iter().map(|f| {
+        let src = lv.iter().rev()
+            .find(|(_, vals)| vals.iter().any(|(k, _)| k == f.key))
+            .map(|(n, _)| *n).unwrap_or("default");
+        format!("{}:{}", json_str(f.key), json_str(src))
+    }).collect();
+    Ok(format!("{{\"layers\":[{}],\"sources\":{{{}}}}}", layers.join(","), sources.join(",")))
+}
+
+/// 回写后的响应：给出实际写入的覆盖键、新的生效值与真实覆盖链。
+fn config_write_data(root: &Path, changed: &[String]) -> Result<String, String> {
+    let cfg = Config::load(root)?;
+    let values: Vec<String> = CONFIG_SCHEMA.iter()
+        .filter_map(|f| cfg.value(f.key).map(|v| format!("{}:{}", json_str(f.key), json_str(&v))))
+        .collect();
+    let layers = format!("[{}]", config::effective_layers(root).iter()
+        .map(|s| json_str(s)).collect::<Vec<_>>().join(","));
+    let trace = trace_data(root)?;
+    Ok(format!("{{\"changed\":{},\"effective\":{{{}}},\"layers\":{},\"winner\":{},\"trace\":{}}}",
+        json_arr(changed), values.join(","), layers, json_str(config::winner(root)), trace))
+}
+
+/// `PUT /api/config`：整份期望值（replace 语义）。
+/// 覆盖文件只写"期望值相对 blog.toml 层的差异"——相同的键不固化成覆盖，
+/// 改回基线值即删除该覆盖键，来源解释因此永远与事实一致（A14 / A17）。
+/// 值校验与读写格式全部复用 `config.rs`，避免 API 侧长出第二套规则。
+fn put_config(state: &ApiState, req: &Request) -> Response {
+    // A17 白名单先于任何解析与写盘
+    if let Err(e) = config::validate_override_keys(&json_keys(&req.body)) {
+        return err(400, &e);
+    }
+    let pairs = match config::parse_override_json(&req.body) {
+        Ok(p) => p, Err(e) => return err(400, &e),
+    };
+    let base = match Config::load_base(&state.root) {
+        Ok(c) => c, Err(e) => return err(500, &e),
+    };
+    let mut desired = base.clone();
+    if let Err(e) = config::apply_overrides(&mut desired, &pairs) {
+        return err(400, &e);
+    }
+    // diff：只保留与 blog.toml 层不同的键，键按 CONFIG_SCHEMA 顺序稳定
+    let mut overlay: Vec<(String, String)> = Vec::new();
+    for f in CONFIG_SCHEMA {
+        let b = base.value(f.key);
+        let d = desired.value(f.key);
+        if b != d {
+            if let Some(v) = d { overlay.push((f.key.to_string(), v)); }
+        }
+    }
+    if let Err(e) = config::write_overrides(&state.root, &overlay) {
+        return err(500, &e);
+    }
+    let changed: Vec<String> = overlay.iter().map(|(k, _)| k.clone()).collect();
+    match config_write_data(&state.root, &changed) {
+        Ok(d) => ok(&d),
+        Err(e) => err(500, &e),
+    }
 }
 
 fn content_list_data(root: &Path) -> Result<String, String> {
@@ -444,7 +514,8 @@ fn extensions_data() -> String {
 }
 
 fn not_yet(what: &str) -> Response {
-    err(501, &format!("{} 尚在本里程碑之后的版本落地；当前为 v0.2.0 控制面（只读契约）", what))
+    err(501, &format!("{} 尚在本里程碑之后的版本落地；当前控制面 v{} 未实现该项（结构化 501 = 待落地）",
+        what, API_VERSION))
 }
 
 /// 控制面前端资产：白名单 + `Component::Normal` + canonicalize 双保险（§4.6 防穿越）。
@@ -524,13 +595,7 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
     if p == "/api/config" {
         return match m {
             "GET" => match schema_data(&state.root) { Ok(d) => ok(&d), Err(e) => err(500, &e) },
-            "PUT" => {
-                // A17 白名单先于 501 边界：写盘尚未落地，但字段约束已生效
-                match config::validate_override_keys(&json_keys(&req.body)) {
-                    Ok(()) => not_yet("配置覆盖写（ui-overrides.json）"),
-                    Err(e) => err(400, &e),
-                }
-            }
+            "PUT" => put_config(state, req),
             _ => err(405, "/api/config 只接受 GET|PUT"),
         };
     }

@@ -11,10 +11,40 @@
 
 ## [Unreleased]
 
-下一版本 `v0.3.0` 对应 M2 退出条件，见 `docs/PROJECT_PLAN.md` §7.2。
-本轮按 §11.2 顺序决断先锁护栏（`v0.3.0` 的写路径留到下一轮），**不打新 tag**。
-另按 §11.3 用实测数据定下写路径第一道兜底的方向（A17），同样不改产品代码。
-随后按 §11.3 排序把三个「展示/计算与事实不符」的缺口一并修掉（补丁性质，不递增版本）。
+下一版本 `v0.4.0` 对应 M3 扩展体系，见 `docs/PROJECT_PLAN.md` §7.2。
+`v0.3.0` 已完成 M2 退出条件并发布附注 tag；本小节暂无待发布变更。
+
+## [0.3.0] - 2026-12-23
+
+可配置 UI（`v0.3.0`，M2 退出条件已执行）。**产物 digest 与 `v0.1.0` 逐字节一致**——
+`dist` 上线态 16 文件 / 106 链接 / `d06d4ef2…` 未变；UI 覆盖层只作用于控制面取值链，
+落 `ui-overrides.json`（L3 状态面，不入库、不进产物目录）。本版本同时归档 `v0.2.0`
+之后的元门禁、数据决断、三项事实一致性修复与预览弹出链路。
+
+### Added（配置回写 · M2 退出条件）
+
+- **`PUT /api/config` 落地**：整份期望值（replace 语义），覆盖文件只写"期望值相对
+  `blog.toml` 层的差异"，改回基线值即删除覆盖键；`config::write_overrides` 原子写出
+  （暂存 → 备份 → rename → 回滚），键按字典序稳定、字节可重放。
+- **覆盖链第三层真实生效**：`Config::load` 按 `default → blog.toml → ui-overrides.json`
+  应用；`effective_layers` / `winner` 与 `/api/status` 的 `config_layers` 全取真实值，
+  空覆盖文件不算一层。A14「展示值 = 事实」在写路径下继续成立。
+- **读写格式同源**：`config::parse_override_json` 是覆盖文件与 PUT 请求体共用的格式
+  （值一律 `util::json_str` 字符串，拒绝嵌套/数字字面量/重复键），配合
+  `validate_override_value` 与 `Config::validate` 一套规则多处消费，避免 API 侧长出第二套校验。
+- **覆盖链报告可读**：`GET /api/config` 与 PUT 响应新增 `trace`（每层显式设置值 +
+  每字段最终来源层），由 `config::layer_values` 派生；配置页显示字段来源，报告页留痕只读分区。
+- **G2 100% 覆盖**：8 个 `CONFIG_SCHEMA` 字段全部可写且真实生效；`build()` 的 `input_key`
+  取覆盖链应用后的最终生效值，覆盖层改变产物、删除后回到基线（集成测试断言）。
+- **501 / 400 语义区分**：501 明示"待落地（系统还没做）"、400 明示"输入校验失败
+  （你的输入有问题）"，不再把系统欠账显示成用户操作失败；`not_yet` 文案去写死版本，
+  改由 `API_VERSION` 注入。
+- **CI 护栏**：`.gitignore` 忽略 `/ui-overrides.json*`；`check_ci_identity.py` 断言 CI 构建
+  不得带本地 UI 覆盖（漂移注入验证可抓并给出可行动错误）。
+- **测试**：新增 4 个单测（覆盖层真实加载 / 值校验与 fail fast / JSON roundtrip 稳定 /
+  trace 机器可读）与 1 个 CLI 集成测试（覆盖层改变产物 digest、删除后回基线），
+  并把 3 处「501 骨架边界」断言更新为写路径新契约（更严格，非放宽）。
+  `cargo test` **45/45**（31 单测 + 14 CLI）、`scripts/ci.sh` 7 步全绿、零警告。
 
 ### Fixed（配置事实一致性 · A17 三条约束落地）
 

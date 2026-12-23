@@ -1,6 +1,6 @@
 /* 控制面五页视图。字段不硬编码：配置表单由 /api/config 的 schema 派生（A2 / G2 / G4）。
    所有外部字符串插值走 esc()；日志与搜索结果用 textContent（§4.6）。 */
-import { call, esc, report, actionable, toast, POLL_MS } from './api.js';
+import { call, esc, report, actionable, toast, refreshStatus, POLL_MS } from './api.js';
 
 const dig = s => s ? String(s).slice(0, 16) + '…' : '—';
 const stateClass = s => ({ succeeded: 'ok', failed: 'err', cancelled: 'warn', running: 'info', queued: 'warn' }[s] || 'muted');
@@ -153,14 +153,34 @@ async function config() {
   const d = r.data || {};
   const fields = d.fields || [];
   // 表单初值与 diff 基线必须是覆盖链应用后的实际生效值，不是 schema 默认值（§11.3 缺口 1）
-  const effective = d.effective || d.defaults || {};
-  const layers = d.layers || [];
+  let effective = d.effective || d.defaults || {};
+  let layers = d.layers || [];
+  let winner = d.winner || '';
+  let trace = d.trace || { layers: [], sources: {} };
+  const vals = Object.assign({}, effective);    // 全字段期望值，切 tab 不丢改动
+  let baseline = Object.assign({}, effective);  // 上次提交的生效值，diff 基线
   const groups = GROUP_ORDER.filter(g => fields.some(f => f.group === g));
   const tabs = [...groups.map(g => [g, GROUP_LABEL[g] || g]), ['extensions', '扩展'], ['security', '安全']];
   const tabHtml = tabs.map(([k, label], i) =>
     `<button class="tab ${i === 0 ? 'active' : ''}" data-group="${esc(k)}" type="button">${esc(label)}</button>`).join('');
-  const layerHtml = layers.map((l, i) =>
-    `<div class="${l === d.winner ? 'accent' : 'muted'}">L${i + 1}　${esc(l)}　　${esc(LAYER_LABEL[l] || '')}</div>`).join('');
+
+  // 覆盖链报告可读：每层显式设置的字段值由后端 trace 给出，前端只渲染、不推导来源（G3）
+  const chainHtml = () => {
+    const rows = layers.map((l, i) =>
+      `<div class="${l === winner ? 'accent' : 'muted'}">L${i + 1}　${esc(l)}　　${esc(LAYER_LABEL[l] || '')}</div>`).join('');
+    const reportRows = (trace.layers || []).map(L => {
+      const entries = Object.entries(L.values || {});
+      const body = entries.length
+        ? esc(entries.map(([k, v]) => `${k} = "${v}"`).join(' · '))
+        : '<span class="muted">（该层未显式设置字段）</span>';
+      return `<div class="registry"><span class="accent">${esc(L.layer)}</span>　${body}</div>`;
+    }).join('');
+    return `<div class="layers">${rows}</div>
+      <div class="note info">胜出层 ${esc(winner || '—')}；概览页只保留一行简报</div>
+      <div class="note">G3 来源解释在此收口，不扩散到其它页面</div>
+      <div class="note ok">覆盖链报告 · 每层显式设置（只读，由 GET /api/config 的 trace 派生）</div>
+      ${reportRows || '<div class="note muted">暂无覆盖链数据</div>'}`;
+  };
 
   const html = pageHead('配置', 'schema 自动生成表单；每个值都能解释从哪来',
     `CONFIG_SCHEMA · schema_version ${esc(d.schema_version || '1')}`) + `
@@ -173,20 +193,21 @@ async function config() {
         <button class="btn btn-primary" id="cfg-save" type="button">提交覆盖</button></div>
         <div class="diff" id="cfg-diffbox"></div>
       </div>
-      <div class="card"><h2 class="card-title">覆盖链 · ${layers.length} 层实际生效（仅配置页展示）</h2>
-        <div class="layers">${layerHtml}</div>
-        <div class="note info">胜出层 ${esc(d.winner || '—')}；概览页只保留一行简报</div>
-        <div class="note">G3 来源解释在此收口，不扩散到其它页面</div></div>
+      <div class="card" id="cfg-chain"><h2 class="card-title">覆盖链 · ${layers.length} 层实际生效（仅配置页展示）</h2>${chainHtml()}</div>
     </div>
     <div class="hint"><span class="lead warn">安全</span>
       <span>MARKBLOG_TOKEN 由环境变量注入，不进 UI 表单、不落仓库</span>
-      <span>覆盖值计划写 ui-overrides.json，不回写 blog.toml（D5 / A5 · 待 v0.3.0 落地）</span></div>`;
+      <span>覆盖值写 ui-overrides.json，不回写 blog.toml（D5 / A5）</span></div>`;
 
   return { html, mount: () => {
     let group = tabs[0][0];
     const box = document.getElementById('cfg-fields');
     const title = document.getElementById('cfg-form-title');
     const keyOf = f => f.key;
+    const renderChain = () => {
+      const el = document.getElementById('cfg-chain');
+      if (el) el.innerHTML = `<h2 class="card-title">覆盖链 · ${layers.length} 层实际生效（仅配置页展示）</h2>` + chainHtml();
+    };
     const paint = () => {
       if (group === 'extensions' || group === 'security') {
         title.textContent = group === 'extensions' ? '扩展（只读分区）' : '安全（只读说明）';
@@ -199,11 +220,16 @@ async function config() {
       const fs = fields.filter(f => f.group === group);
       box.innerHTML = fs.map(f => `<div class="field">
           <span class="key">${esc(f.key)}</span>
-          <input type="text" data-key="${esc(f.key)}" value="${esc(effective[keyOf(f)] ?? '')}" spellcheck="false">
-          <span class="source ${f.affects_cache ? 'info' : ''}">${f.affects_cache ? '默认值 · affects_cache' : '默认值 · schema 派生'}</span>
+          <input type="text" data-key="${esc(f.key)}" value="${esc(vals[keyOf(f)] ?? '')}" spellcheck="false">
+          <span class="source ${f.affects_cache ? 'info' : ''}">来自 ${esc((trace.sources || {})[f.key] || 'default')}</span>
         </div>`).join('') || '<div class="note muted">该分组暂无 schema 字段</div>';
     };
     paint();
+    // 输入即更新全字段期望值，避免"只提交当前 tab"导致切页丢改动
+    box.addEventListener('input', e => {
+      const k = e.target.dataset && e.target.dataset.key;
+      if (k) vals[k] = e.target.value;
+    });
     document.getElementById('cfg-tabs').addEventListener('click', e => {
       const b = e.target.closest('.tab'); if (!b) return;
       [...document.querySelectorAll('#cfg-tabs .tab')].forEach(x => x.classList.remove('active'));
@@ -211,19 +237,28 @@ async function config() {
       document.getElementById('cfg-diffbox').textContent = '';
     });
     document.getElementById('cfg-diff').addEventListener('click', () => {
-      const lines = [...box.querySelectorAll('input[data-key]')].flatMap(inp => {
-        const k = inp.dataset.key, before = effective[k] ?? '', after = inp.value;
+      const lines = fields.flatMap(f => {
+        const k = keyOf(f), before = baseline[k] ?? '', after = vals[k] ?? '';
         return before === after ? [] : [`-  ${k} = "${before}"`, `+  ${k} = "${after}"`];
       });
       document.getElementById('cfg-diffbox').textContent = lines.length
-        ? `diff 预览 · 提交前（本地，不落盘）\n${lines.join('\n')}\n   基线  实际生效值（effective）\n   source  ui-overrides.json（待落地）`
-        : '无变更 · 与 schema 默认值一致';
+        ? `diff 预览 · 提交前（本地，不落盘）\n${lines.join('\n')}\n   基线  实际生效值（effective）\n   source  ui-overrides.json（按与基线的差异写入）`
+        : '无变更 · 与实际生效值一致';
     });
     document.getElementById('cfg-save').addEventListener('click', async () => {
-      const vals = {};
-      [...box.querySelectorAll('input[data-key]')].forEach(i => { vals[i.dataset.key] = i.value; });
       const r2 = await call('PUT', '/api/config', vals);
-      report(r2, '配置覆盖已写入 ui-overrides.json');
+      const changed = (r2.data && r2.data.changed) || [];
+      if (report(r2, `配置覆盖已写入 · ${changed.length} 个字段与基线不同`)) {
+        effective = r2.data.effective || effective;
+        layers = r2.data.layers || layers;
+        winner = r2.data.winner || winner;
+        if (r2.data.trace) trace = r2.data.trace;
+        baseline = Object.assign({}, effective);
+        Object.assign(vals, effective);
+        paint(); renderChain();
+        document.getElementById('cfg-diffbox').textContent = '';
+        refreshStatus();
+      }
     });
   } };
 }
@@ -360,7 +395,8 @@ async function build() {
 
 // ---------------------------------------------------------------- 05 报告
 async function reportPage() {
-  const [s, e] = await Promise.all([call('GET', '/api/status'), call('GET', '/api/extensions')]);
+  const [s, e, c] = await Promise.all([
+    call('GET', '/api/status'), call('GET', '/api/extensions'), call('GET', '/api/config')]);
   const d = s.data || {};
   const reg = (e.data && e.data.registered) || [];
   const points = ['E1 ContentSource', 'E2 Renderer', 'E3 主题', 'E4 i18n', 'E5 内容质量', 'E6 部署', 'E7 报告', 'E8 扩展点'];
@@ -370,6 +406,17 @@ async function reportPage() {
       : `<span class="muted">${esc(p)}　预留　—　—</span>`;
   }).join('<br>');
   const issues = (s.issues || []).map(x => `<div class="note err">${esc(x)}</div>`).join('') || '<div class="note ok">issues: []</div>';
+  // 覆盖链报告可读（M2 退出条件）：只读运行时事实，与可写配置表单分开呈现
+  const tr = (c.data && c.data.trace) || { layers: [], sources: {} };
+  const chainRows = (tr.layers || []).map(L => {
+    const entries = Object.entries(L.values || {});
+    const body = entries.length
+      ? esc(entries.map(([k, v]) => `${k} = "${v}"`).join(' · '))
+      : '<span class="muted">（该层未显式设置字段）</span>';
+    return `<span class="accent">${esc(L.layer)}</span>　${body}<br>`;
+  }).join('');
+  const sourceRows = Object.entries(tr.sources || {})
+    .map(([k, v]) => `${esc(k)} → ${esc(v)}`).join('　·　');
   const html = pageHead('报告', '只读运行时事实；不混入可写配置', 'GET /api/reports/:id') + `
     <div class="row">
       <div class="card" style="flex:2 1 480px"><h2 class="card-title">verify 报告 · 严格模式</h2>
@@ -384,6 +431,10 @@ async function reportPage() {
         <div class="note info">运行时事实，不混入配置表单；避免与 G3 来源解释互相干扰</div>
         <div class="note warn">扩展契约随 SemVer 版本化，破坏性变更递增次版本（A10 / N5）</div></div>
     </div>
+    <div class="card"><h2 class="card-title">覆盖链报告 · ${(tr.layers || []).length} 层实际生效（只读）</h2>
+      <div class="registry">${chainRows || '<span class="muted">暂无覆盖链数据</span>'}</div>
+      <div class="note info">字段最终来源：${sourceRows || '—'}</div>
+      <div class="note">来源由后端 trace 派生；配置页负责解释，报告页负责留痕，互不干扰（G3）</div></div>
     <div class="card"><h2 class="card-title">后端 API 速查 · 统一响应 { ok, data, issues[], warnings[] }</h2>
       <div class="registry">GET  /api/status　　　　·  GET|PUT  /api/config<br>
         GET|POST  /api/content　·  POST|GET  /api/builds<br>

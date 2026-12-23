@@ -23,7 +23,9 @@ export function actionable(r) {
     return `${r.issues.join('；')}\n写凭据不进入 UI 表单与仓库：启动服务时注入 MARKBLOG_TOKEN，\n必要时在浏览器会话中 sessionStorage.setItem('markblog_token', '<token>') 后重试。`;
   }
   if (r.status === 403) return `跨站写请求被拒绝：${r.issues.join('；')}`;
-  if (r.status === 501) return `${r.issues.join('；')}\n（骨架边界：未落地项返回结构化 501，不是实现遗漏）`;
+  // 501 是"系统还没做"，400 是"你的输入有问题"——两者的信任含义不同，不合并成一句失败
+  if (r.status === 501) return `待落地：${r.issues.join('；')}\n（本版本尚未实现该能力；结构化 501 不是输入错误，也不是故障）`;
+  if (r.status === 400) return `输入校验失败：${r.issues.join('；')}\n（字段或取值不符合 CONFIG_SCHEMA，请修正后重试）`;
   if (!r.ok) return r.issues.length ? r.issues.join('；') : `请求失败（HTTP ${r.status}）`;
   return '';
 }

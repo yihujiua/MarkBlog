@@ -209,7 +209,7 @@ fn api_errors_are_non_2xx_with_actionable_issues() {
     let cases = [
         (api_req("GET", "/api/nope"), 404),
         (api_req("POST", "/api/status"), 405),
-        (api_req("PUT", "/api/config"), 501),
+        (api_req("PUT", "/api/config"), 400), // 空请求体 = 校验失败，不是"待落地"
         (api_req("POST", "/api/publish"), 501),
         (api_req("GET", "/api/content/bad%2fid"), 400),
     ];
@@ -422,8 +422,10 @@ fn api_writes_enforce_same_origin() {
     assert!(r.body.contains("同源"));
     let mut same = cross.clone();
     same.headers.insert("origin".into(), "http://127.0.0.1:8090".into());
+    same.body = "{\"title\":\"同源写入\"}".into();
     let r2 = api::dispatch(&st, &same);
-    assert_eq!(r2.status, 501, "同源写请求应进入业务路由（501 为骨架边界）: {}", r2.body);
+    assert_eq!(r2.status, 200, "同源写请求应进入业务路由并落盘: {}", r2.body);
+    assert!(st.root.join(crate::config::OVERRIDES_FILE).is_file(), "同源写应生成覆盖文件");
     fs::remove_dir_all(&st.root).unwrap();
 }
 
@@ -498,9 +500,9 @@ fn config_api_exposes_effective_values_and_real_layers() {
     fs::remove_dir_all(&st.root).unwrap();
 }
 
-/// A17：schema 白名单先于 501 边界执行；非法键返回可行动的 400，合法键仍为骨架 501。
+/// A17 / v0.3.0：白名单先于写盘；合法键写入覆盖层，且覆盖文件只含相对基线的差异。
 #[test]
-fn override_keys_are_whitelisted_before_not_implemented() {
+fn override_keys_are_whitelisted_and_write_diff() {
     let st = api_state("whitelist");
     assert!(crate::config::validate_override_keys(&["title".into(), "page_size".into()]).is_ok());
     assert!(crate::config::validate_override_keys(&["probe_unknown".into()]).unwrap_err()
@@ -513,8 +515,125 @@ fn override_keys_are_whitelisted_before_not_implemented() {
     assert!(r.body.contains("白名单"), "{}", r.body);
 
     let mut good = api_req("PUT", "/api/config");
-    good.body = "{\"title\":\"新标题\"}".into();
+    good.body = "{\"title\":\"新标题\",\"page_size\":\"7\"}".into();
     let r2 = api::dispatch(&st, &good);
-    assert_eq!(r2.status, 501, "合法键仍应落在 v0.3.0 边界: {}", r2.body);
+    assert_eq!(r2.status, 200, "合法键应落盘: {}", r2.body);
+    assert!(r2.body.contains("\"changed\":[\"title\",\"page_size\"]"), "{}", r2.body);
+    let ov = fs::read_to_string(st.root.join(crate::config::OVERRIDES_FILE)).unwrap();
+    assert!(ov.contains("\"title\":\"新标题\"") && ov.contains("\"page_size\":\"7\""), "{}", ov);
+    assert!(!ov.contains("author"), "相同值不得固化成覆盖: {}", ov);
+
+    // 改回基线值即删除覆盖键；diff 语义让来源解释永远与事实一致（A14）
+    let mut back = api_req("PUT", "/api/config");
+    back.body = "{\"title\":\"My Blog\",\"page_size\":\"10\"}".into();
+    let r3 = api::dispatch(&st, &back);
+    assert_eq!(r3.status, 200, "{}", r3.body);
+    assert!(r3.body.contains("\"changed\":[]"), "{}", r3.body);
+    let ov2 = fs::read_to_string(st.root.join(crate::config::OVERRIDES_FILE)).unwrap();
+    assert_eq!(ov2.trim(), "{}", "改回基线应清空覆盖: {}", ov2);
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+/// v0.3.0：覆盖层必须被 Config::load 真实加载，层数/胜出层/trace 全部跟着变（A14）。
+#[test]
+fn override_layer_is_really_loaded() {
+    let p = sandbox("ov-load");
+    fs::write(p.join("blog.toml"), "title = \"基线标题\"\nauthor = \"binglinli\"\n").unwrap();
+    let before = crate::config::Config::load(&p).unwrap();
+    assert_eq!(before.title, "基线标题");
+    assert_eq!(crate::config::effective_layers(&p), vec!["default", "blog.toml"]);
+
+    crate::config::write_overrides(&p, &[
+        ("title".into(), "UI 标题".into()),
+        ("page_size".into(), "7".into()),
+    ]).unwrap();
+    let after = crate::config::Config::load(&p).unwrap();
+    assert_eq!(after.title, "UI 标题");
+    assert_eq!(after.page_size, 7);
+    assert_eq!(after.author, "binglinli", "未覆盖字段应保留 blog.toml 值");
+    assert_eq!(crate::config::effective_layers(&p),
+        vec!["default", "blog.toml", crate::config::OVERRIDES_FILE]);
+    assert_eq!(crate::config::winner(&p), crate::config::OVERRIDES_FILE);
+
+    let lv = crate::config::layer_values(&p).unwrap();
+    assert_eq!(lv.len(), 3);
+    assert_eq!(lv[1].0, "blog.toml");
+    assert!(lv[1].1.iter().any(|(k, v)| k == "title" && v == "基线标题"));
+    assert_eq!(lv[2].0, crate::config::OVERRIDES_FILE);
+    assert!(lv[2].1.iter().any(|(k, v)| k == "title" && v == "UI 标题"));
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// A17：值校验、格式白名单与 fail fast——坏覆盖文件绝不能静默回退。
+#[test]
+fn override_values_are_validated_and_fail_fast() {
+    let p = sandbox("ov-bad");
+    assert!(crate::config::validate_override_value("probe_unknown", "x").unwrap_err().contains("白名单"));
+    assert!(crate::config::validate_override_value("page_size", "0").is_err());
+    assert!(crate::config::validate_override_value("page_size", "abc").is_err());
+    assert!(crate::config::validate_override_value("utc_offset", "+99:00").is_err());
+    assert!(crate::config::validate_override_value("theme", "../evil").is_err());
+    assert!(crate::config::validate_override_value("base_url", "not-a-url").is_err());
+    assert!(crate::config::validate_override_value("language", "../zh").is_err());
+    assert!(crate::config::parse_override_json("{\"title\":{\"nested\":1}}").is_err());
+    assert!(crate::config::parse_override_json("{\"page_size\":7}").is_err());
+    assert!(crate::config::parse_override_json("{\"title\":\"a\",\"title\":\"b\"}").is_err());
+    fs::write(p.join(crate::config::OVERRIDES_FILE), "{\"probe_unknown\":\"x\"}").unwrap();
+    assert!(crate::config::Config::load(&p).is_err(), "坏覆盖文件必须 fail fast");
+
+    let st = api_state("ov-bad-api");
+    fs::write(st.root.join(crate::config::OVERRIDES_FILE), "{\"probe_unknown\":\"x\"}").unwrap();
+    let r = api::dispatch(&st, &api_req("GET", "/api/config"));
+    assert_eq!(r.status, 500, "坏覆盖文件不得静默回退: {}", r.body);
+    assert!(r.body.contains("白名单"), "{}", r.body);
+    let s = api::dispatch(&st, &api_req("GET", "/api/status"));
+    assert_eq!(s.status, 500, "status 也不得绕过坏配置: {}", s.body);
+    fs::remove_dir_all(&p).unwrap();
+    fs::remove_dir_all(&st.root).unwrap();
+}
+
+/// 覆盖文件的写格式与读格式同源：特殊字符 roundtrip，键序稳定、字节可重放。
+#[test]
+fn override_json_roundtrip_is_stable() {
+    let p = sandbox("ov-round");
+    let pairs = vec![
+        ("title".to_string(), "含\"引号\"与\\反斜杠\n换行".to_string()),
+        ("description".to_string(), "控制\u{0001}字符".to_string()),
+        ("page_size".to_string(), "7".to_string()),
+    ];
+    crate::config::write_overrides(&p, &pairs).unwrap();
+    let raw = fs::read_to_string(p.join(crate::config::OVERRIDES_FILE)).unwrap();
+    let back = crate::config::parse_override_json(&raw).unwrap();
+    assert_eq!(back.len(), 3);
+    assert!(back.iter().any(|(k, v)| k == "title" && v == "含\"引号\"与\\反斜杠\n换行"));
+    assert!(back.iter().any(|(k, v)| k == "description" && v == "控制\u{0001}字符"));
+    crate::config::write_overrides(&p, &pairs).unwrap();
+    assert_eq!(raw, fs::read_to_string(p.join(crate::config::OVERRIDES_FILE)).unwrap(),
+        "相同语义必须产生相同字节");
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// 覆盖链报告可读：trace 的层与来源由后端派生，写后立刻反映新事实。
+#[test]
+fn api_config_trace_is_machine_readable() {
+    let st = api_state("trace");
+    fs::write(st.root.join("blog.toml"), "title = \"基线\"\n").unwrap();
+    let r = api::dispatch(&st, &api_req("GET", "/api/config"));
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("\"trace\":{\"layers\":["), "{}", r.body);
+    assert!(r.body.contains("\"title\":\"blog.toml\""), "来源应指向 blog.toml: {}", r.body);
+
+    let mut put = api_req("PUT", "/api/config");
+    put.body = "{\"title\":\"覆盖后\"}".into();
+    let r2 = api::dispatch(&st, &put);
+    assert_eq!(r2.status, 200, "{}", r2.body);
+    assert!(r2.body.contains("\"trace\":{\"layers\":["), "写后应给出新 trace: {}", r2.body);
+    assert!(r2.body.contains("\"title\":\"ui-overrides.json\""), "来源应切到覆盖层: {}", r2.body);
+
+    let r3 = api::dispatch(&st, &api_req("GET", "/api/config"));
+    assert!(r3.body.contains("\"title\":\"ui-overrides.json\""), "GET 与 PUT 报告必须一致: {}", r3.body);
+    let s = api::dispatch(&st, &api_req("GET", "/api/status"));
+    assert!(s.body.contains("\"config_layers\":3") && s.body.contains("\"winner\":\"ui-overrides.json\""),
+        "状态面也要反映真实覆盖链: {}", s.body);
     fs::remove_dir_all(&st.root).unwrap();
 }

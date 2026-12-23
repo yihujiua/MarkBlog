@@ -457,3 +457,32 @@ fn split_post_keeps_preview_params_and_never_touches_dist() {
     let _ = child.wait();
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// v0.3.0 写路径出口：UI 覆盖层必须真实改变产物字节，而不只是 API 展示值。
+/// 同时验证缓存键取覆盖链应用后的最终生效值：删掉覆盖层重建即回到基线（A17）。
+#[test]
+fn config_override_changes_built_output() {
+    let p = setup("ov-build");
+    let base = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(base.status.success(), "{}", String::from_utf8_lossy(&base.stderr));
+    let d0 = field(&String::from_utf8_lossy(&base.stdout), "digest").unwrap();
+
+    fs::write(p.join("ui-overrides.json"), "{\"title\":\"覆盖标题\"}").unwrap();
+    let ov = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(ov.status.success(), "{}", String::from_utf8_lossy(&ov.stderr));
+    let d1 = field(&String::from_utf8_lossy(&ov.stdout), "digest").unwrap();
+    assert_ne!(d0, d1, "覆盖层必须真实改变产物字节");
+    let idx = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(idx.contains("覆盖标题"), "产物首页应体现覆盖值");
+
+    let vr = run(&p, &["verify", "--base-url", "https://example.com"]);
+    assert!(vr.status.success(), "{}", String::from_utf8_lossy(&vr.stderr));
+    assert!(String::from_utf8_lossy(&vr.stdout).contains(&d1), "verify 与 build 必须同一 digest");
+
+    fs::remove_file(p.join("ui-overrides.json")).unwrap();
+    let back = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(back.status.success(), "{}", String::from_utf8_lossy(&back.stderr));
+    let d2 = field(&String::from_utf8_lossy(&back.stdout), "digest").unwrap();
+    assert_eq!(d0, d2, "覆盖层消失后产物应回到基线（缓存键取最终生效值）");
+    fs::remove_dir_all(&p).unwrap();
+}
