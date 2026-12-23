@@ -598,3 +598,87 @@ fn content_write_and_publish_over_wire() {
     let _ = child.wait();
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// A21 / E7 远程发布目标端到端：注册表 + command 适配器 + 真实服务 + 真实产物 + 真实子进程。
+/// 断言身份链、门禁先后顺序、凭据隔离与 501/400/409/502 的责任归属。
+#[test]
+fn remote_publish_adapter_over_wire() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let p = setup("e7-remote");
+    let cli = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
+    let digest = field(&String::from_utf8_lossy(&cli.stdout), "digest").unwrap();
+
+    // fake 远程上传：只记录收到的 argv 与注入的环境变量，不联网
+    fs::write(p.join("fake_upload.py"), r#"import os, sys, pathlib
+root = pathlib.Path(__file__).parent
+(root / 'upload-receipt.txt').write_text(
+    '\n'.join(sys.argv[1:]) + '\nTOKEN=' + os.environ.get('MARKBLOG_PUBLISH_REMOTE_X_TOKEN', ''),
+    encoding='utf-8')
+"#).unwrap();
+    let registry = "contract_version = \"1\"\n\
+[targets.remote-x]\nadapter = \"command\"\ncommand = \"python\"\n\
+args = [\"fake_upload.py\", \"{dir}\", \"{base_url}\", \"{digest}\", \"{target}\", \"{files}\", \"{links}\"]\n\
+[targets.failing]\nadapter = \"command\"\ncommand = \"python\"\nargs = [\"-c\", \"import sys; sys.exit(7)\"]\n";
+    fs::write(p.join("publish-targets.toml"), registry).unwrap();
+
+    // panic 时也要回收长驻服务，否则遗留进程持有 stdout 会把测试流水线挂住（A14 同理）
+    struct KillOnDrop(std::process::Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+    }
+    let mut child = KillOnDrop(Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .env("MARKBLOG_PUBLISH_REMOTE_X_TOKEN", "SECRET-SENTINEL")
+        .args(["api", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn().unwrap());
+    let mut line = String::new();
+    let mut banner = BufReader::new(child.0.stdout.take().unwrap());
+    banner.read_line(&mut line).unwrap();
+    let port: u16 = line.split("http://127.0.0.1:").nth(1).unwrap()
+        .split('/').next().unwrap().parse().unwrap();
+
+    // 1) 已注册远程目标给出真实执行结果；响应含契约版本与产物身份，不含凭据
+    let r = http_raw(port, "POST", "/api/publish", "{\"target\":\"remote-x\"}");
+    assert!(r.starts_with("HTTP/1.1 200"), "{}", r);
+    assert!(r.contains("\"adapter\":\"command\"") && r.contains("\"contract_version\":\"1\""), "{}", r);
+    assert!(r.contains(&digest), "发布身份必须等于构建 digest: {}", r);
+    assert!(!r.contains("SECRET-SENTINEL"), "凭据不得进入响应");
+    let receipt = fs::read_to_string(p.join("upload-receipt.txt")).unwrap();
+    assert!(receipt.contains(&digest) && receipt.contains("https://example.com"), "{}", receipt);
+    assert!(receipt.contains("remote-x") && receipt.contains("TOKEN=SECRET-SENTINEL"),
+        "凭据只走环境变量: {}", receipt);
+    assert!(Path::new(receipt.lines().next().unwrap()).join("index.html").is_file(),
+        "适配器收到的 {{dir}} 必须是候选产物目录: {}", receipt);
+
+    // 2) 适配器自身失败 = 502（不是系统欠账、不是用户输入错误）
+    let f = http_raw(port, "POST", "/api/publish", "{\"target\":\"failing\"}");
+    assert!(f.starts_with("HTTP/1.1 502"), "{}", f);
+
+    // 3) verify 不过 → 409 且绝不调用适配器（receipt 不变，dist 不被改动）
+    let before = fs::read(p.join("upload-receipt.txt")).unwrap();
+    let original = fs::read(p.join("dist/index.html")).unwrap();
+    fs::write(p.join("dist/index.html"), "tampered").unwrap();
+    let bad = http_raw(port, "POST", "/api/publish", "{\"target\":\"remote-x\"}");
+    assert!(bad.starts_with("HTTP/1.1 409"), "{}", bad);
+    assert_eq!(fs::read(p.join("upload-receipt.txt")).unwrap(), before,
+        "门禁不过绝不调用适配器");
+    fs::write(p.join("dist/index.html"), original).unwrap();
+
+    // 4) 契约版本不兼容 → 409 可行动，不是 501
+    fs::write(p.join("publish-targets.toml"), "contract_version = \"2\"\n").unwrap();
+    let v = http_raw(port, "POST", "/api/publish", "{\"target\":\"remote-x\"}");
+    assert!(v.starts_with("HTTP/1.1 409") && v.contains("契约版本"), "{}", v);
+
+    // 5) 恢复有效注册表后，未注册目标仍是结构化 501；坏字段仍是 400（A18 不破）
+    fs::write(p.join("publish-targets.toml"), registry).unwrap();
+    let no = http_raw(port, "POST", "/api/publish", "{\"target\":\"github-pages\"}");
+    assert!(no.starts_with("HTTP/1.1 501") && no.contains("待落地"), "{}", no);
+    assert!(http_raw(port, "POST", "/api/publish", "{\"bogus\":\"x\"}").starts_with("HTTP/1.1 400"));
+
+    drop(child);
+    fs::remove_dir_all(&p).unwrap();
+}

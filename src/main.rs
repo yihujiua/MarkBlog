@@ -10,6 +10,7 @@ mod i18n;
 mod post;
 mod publish;
 mod serve;
+mod target;
 mod template;
 mod util;
 mod verify;

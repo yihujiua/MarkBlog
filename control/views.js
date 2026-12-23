@@ -331,6 +331,9 @@ async function config() {
 // ---------------------------------------------------------------- 04 构建与发布
 async function build() {
   const r = await call('GET', '/api/builds');
+  const ex = await call('GET', '/api/extensions');
+  const targets = ((ex.data && ex.data.targets) || []);
+  const opts = targets.map(t => `<option value="${esc(t.name)}" ${t.name === 'dist' ? 'selected' : ''}>${esc(t.name)} · ${esc(t.adapter)}</option>`).join('');
   const tasks = ((r.data && r.data.tasks) || []).slice().reverse();
   const queue = tasks.slice(0, 6).map(t => `<div class="registry"><span class="${stateClass(t.state)}">${esc(t.id)}　${esc(t.state)}</span>　<span class="muted">${esc(dig(t.digest))}</span></div>`).join('') || '<div class="note muted">队列为空</div>';
   const html = pageHead('构建与发布', '任务串行化；预览与发布是两个独立动作', 'GET /api/builds/:id?since=N') + `
@@ -348,10 +351,12 @@ async function build() {
     <div class="hint"><span class="lead">动作</span>
       <span>目标目录显式可见 · preview/ 与 dist/ 隔离（R3 缓解）</span>
       <span>预览构建成功后自动弹出预览；base_url 指向 /preview 保证站内链接一致</span>
+      <span>E7 发布目标由服务端 publish-targets.toml 注册（${targets.length} 个），清单派生自 /api/extensions，不硬编码</span>
       <span class="actions">
         <button class="btn btn-primary" id="b-run" type="button">触发构建 → dist/</button>
         <button class="btn btn-secondary" id="b-preview" type="button">预览 → preview/</button>
-        <button class="btn btn-secondary" id="b-publish" type="button">发布 → dist/</button>
+        <select class="input" id="b-target" aria-label="发布目标">${opts || '<option value="dist">dist · local-copy</option>'}</select>
+        <button class="btn btn-secondary" id="b-publish" type="button">发布 → 选中目标</button>
         <button class="btn btn-ghost" id="b-reopen" type="button" hidden>重新打开预览</button>
         <button class="btn btn-ghost" id="b-cancel" type="button">取消（仅 queued）</button>
       </span></div>
@@ -439,10 +444,12 @@ async function build() {
       start({ trigger: 'ui', out_dir: 'preview', drafts: true, base_url: location.origin + '/preview' });
     });
     document.getElementById('b-publish').addEventListener('click', async () => {
-      const r2 = await call('POST', '/api/publish', { target: 'dist' });
+      const sel = document.getElementById('b-target');
+      const t = sel ? sel.value : 'dist';
+      const r2 = await call('POST', '/api/publish', { target: t });
       if (report(r2, '发布完成（已通过 verify + digest 断言）')) {
         const d = r2.data || {};
-        append([`发布 ${d.adapter} -> ${d.dir}`,
+        append([`发布 ${d.adapter} · 契约 v${d.contract_version} -> ${d.dir || d.exec || t}`,
           `digest ${d.digest} · files ${d.files} · links ${d.links} · base_url ${d.base_url}`]);
       }
     });
@@ -468,9 +475,11 @@ async function reportPage() {
     call('GET', '/api/status'), call('GET', '/api/extensions'), call('GET', '/api/config')]);
   const d = s.data || {};
   const reg = (e.data && e.data.registered) || [];
-  const points = ['E1 ContentSource', 'E2 Renderer', 'E3 主题', 'E4 i18n', 'E5 内容质量', 'E6 部署', 'E7 报告', 'E8 扩展点'];
-  const rows = points.map((p, i) => {
-    const one = reg[i];
+  const points = ['E1 ContentSource', 'E2 Renderer', 'E3 主题包', 'E4 i18n 包', 'E5 校验器', 'E6 钩子', 'E7 部署目标', 'E8 UI 面板'];
+  // 按 point 对齐后端注册行，不用数组下标——E7 先落地时下标错位会把"部署目标"显示成"主题包"
+  const byPoint = Object.fromEntries(reg.map(x => [x.point, x]));
+  const rows = points.map(p => {
+    const one = byPoint[p.split(' ')[0]];
     return one ? `<span class="ok">${esc(p)}　${esc(one.id)}　v${esc(one.contract_version)}　${one.healthy ? 'healthy' : 'unhealthy'}</span>`
       : `<span class="muted">${esc(p)}　预留　—　—</span>`;
   }).join('<br>');
@@ -509,7 +518,7 @@ async function reportPage() {
         GET|POST  /api/content　·  GET|PUT|DELETE  /api/content/:id<br>
         POST|GET  /api/builds　·  GET|DELETE  /api/builds/:id<br>
         GET  /api/reports/:id　·  GET  /api/themes  /i18n  /extensions<br>
-        POST /api/publish　　　 ·  未注册发布目标返回结构化 501</div></div>`;
+        POST /api/publish　　　 ·  E7 目标由 publish-targets.toml 注册；未注册目标 501（待落地）</div></div>`;
   return { html, mount: () => {} };
 }
 

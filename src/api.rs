@@ -190,6 +190,7 @@ pub fn status_line(code: u16) -> &'static str {
         409 => "409 Conflict",
         500 => "500 Internal Server Error",
         501 => "501 Not Implemented",
+        502 => "502 Bad Gateway",
         _ => "400 Bad Request",
     }
 }
@@ -504,13 +505,21 @@ fn json_arr(v: &[String]) -> String {
     format!("[{}]", v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
 }
 
-fn extensions_data() -> String {
-    let items: Vec<String> = Extensions::builtin().registry().iter().map(|(point, id, ver)| format!(
+fn extensions_data(root: &Path) -> String {
+    let mut items: Vec<String> = Extensions::builtin().registry().iter().map(|(point, id, ver)| format!(
         "{{\"point\":{},\"id\":{},\"contract_version\":{},\"healthy\":true}}",
         json_str(point), json_str(id), json_str(ver)
     )).collect();
-    format!("{{\"contract_version\":{},\"registered\":[{}]}}",
-        json_str(CONTRACT_VERSION), items.join(","))
+    // E7：注册表是唯一注册入口；发现阶段不通过只把这一行标 unhealthy，不让 GET 失败。
+    let (targets, healthy) = match crate::target::load(root) {
+        Ok(reg) => (reg.public_json(), true),
+        Err(_) => ("[]".into(), false),
+    };
+    items.push(format!("{{\"point\":{},\"id\":{},\"contract_version\":{},\"healthy\":{}}}",
+        json_str("E7"), json_str("publish-targets.toml → Publisher"),
+        json_str(CONTRACT_VERSION), healthy));
+    format!("{{\"contract_version\":{},\"registered\":[{}],\"targets\":{}}}",
+        json_str(CONTRACT_VERSION), items.join(","), targets)
 }
 
 /// 控制面前端资产：白名单 + `Component::Normal` + canonicalize 双保险（§4.6 防穿越）。
@@ -718,7 +727,8 @@ pub fn dispatch(state: &Arc<ApiState>, req: &Request) -> Response {
             else { ok(&format!("{{\"languages\":{}}}", json_arr(&file_stems(&state.root, "i18n", "toml")))) };
     }
     if p == "/api/extensions" {
-        return if m != "GET" { err(405, "/api/extensions 只接受 GET") } else { ok(&extensions_data()) };
+        return if m != "GET" { err(405, "/api/extensions 只接受 GET") }
+            else { ok(&extensions_data(&state.root)) };
     }
     if p == "/api/publish" {
         return if m != "POST" { err(405, "/api/publish 只接受 POST") }

@@ -11,8 +11,51 @@
 
 ## [Unreleased]
 
-下一版本 `v0.5.0` 对应 M3 扩展体系，见 `docs/PROJECT_PLAN.md` §7.2。
-`v0.4.0` 已完成写路径收口并发布附注 tag；本小节暂无待发布变更。
+下一阶段 `v0.6.0` 对应 M3 余下扩展点与发布编排，见 `docs/PROJECT_PLAN.md` §7.2。
+`v0.5.0` 已完成 E7 发布目标契约并发布附注 tag；本小节暂无待发布变更。
+
+## [0.5.0] - 2026-12-23
+
+E7 远程发布目标落地。**产物 digest 与 `v0.1.0` 逐字节一致**——`dist` 上线态 16 文件 / 106 链接 /
+`d06d4ef2…` 未变。按 A19 确立的顺序**先写测试锁行为、再做实现、最后文档复述**（A21）；
+`POST /api/publish` 的最后一个 501 收口，501 只留给未注册目标（A18 不破）。
+
+### Added（E7 注册表与 Publisher 接缝 · A21）
+
+- `src/target.rs`：`publish-targets.toml` 注册表（档一配置驱动，唯一注册入口）、
+  `Publisher` trait 与 `PublishContext`，实现 `local-copy` 与 `command` 两个适配器；
+  发现阶段校验 `contract_version`、目标名、适配器白名单与 6 个占位符，内置目标不得被覆盖。
+- `command` 适配器：把已通过 verify 的候选产物目录交给运维配置的单一 CLI，
+  `Command` 直接执行、无 shell 展开，带 120s 超时与失败隔离；不重算产物身份（A14）。
+- `/api/extensions` 新增 E7 注册行与 `targets` 数组（只回显目标名/适配器/契约版本，
+  不回显 command/args）；`502 Bad Gateway` 状态码。
+- 新增 2 个回归测试：`api_publish_remote_target_contract`（单测，版本不兼容 409 /
+  已注册目标非 501 / 未注册仍 501）、`remote_publish_adapter_over_wire`
+  （真实服务 + 真实产物 + 真实子进程的 HTTP 端到端）。
+
+### Changed
+
+- `src/publish.rs` 改为按注册表分派 `Publisher` 接缝，顺序为
+  发现 → 目标解析 → 部署地址生效值（A19 同构）→ 严格 verify → 适配器执行；
+  响应新增 `contract_version`，local-copy 回显 `dir`、command 回显 `exec`。
+- `control/views.js`：构建页发布目标下拉由 `/api/extensions` 的 `targets` 派生（不硬编码清单），
+  发布回显适配器/契约版本/digest；报告页扩展分区按 `point` 对齐注册行，
+  标签与 §3.1 一致（修掉 E7 先落地时数组下标错位导致的展示与事实不符）。
+- 计划书：A21、§11.6、v1.0-r9、§3.1 E7 行、§7 路线与剩余边界、§8.1 统计刷新；
+  `gates.json` 新增 4 处注册（7 门禁 / 22 注册测试名）；`.gitignore` 忽略 `/publish-targets.toml`。
+
+### Security
+
+- 发布凭据只由 `MARKBLOG_PUBLISH_<TARGET>_TOKEN` 环境变量注入子进程，
+  不进 UI 表单、注册表、请求体、响应与错误日志；错误信息经 `redact` 脱敏。
+  注册表与凭据均不入库，默认上线态仍是零远程目标。
+
+### 验收
+
+`cargo test` **52/52**（35 单测 + 17 CLI）、`ci.sh` **7 步全绿**、零警告、元门禁四方一致；
+3 个 ES modules 过 `node --check`。状态码责任实测：已注册远程目标 200（响应带契约版本与
+构建 digest、不含凭据）、verify 不过 409 且适配器未被调用、适配器非零退出 502、
+契约版本不兼容 409、未注册目标 501「待落地」、坏字段 400。
 
 ## [0.4.0] - 2026-12-23
 

@@ -738,3 +738,38 @@ fn api_publish_501_is_only_for_unregistered_adapters() {
     assert_ne!(p.status, 501, "发布门禁应给出真实判定而非待落地: {}", p.body);
     fs::remove_dir_all(&st.root).unwrap();
 }
+
+/// A21 / E7 契约先行：远程目标由注册表注册；已注册目标不再是 501，未注册仍是 501（A18）。
+/// 这条测试在实现之前先红，把「谁算系统欠账」钉死，再让实现与文档复述事实。
+#[test]
+fn api_publish_remote_target_contract() {
+    let st = api_state("e7-contract");
+    let root = st.root.clone();
+    let reg = root.join("publish-targets.toml");
+
+    // 1) 注册表缺省：远程目标 = 未注册适配器 = 系统欠账，结构化 501「待落地」
+    let far = api::dispatch(&st, &api_body("POST", "/api/publish", "{\"target\":\"remote-x\"}"));
+    assert_eq!(far.status, 501, "{}", far.body);
+    assert!(far.body.contains("待落地"), "{}", far.body);
+
+    // 2) 注册 command 适配器后，目标已注册：无论后续门禁结果如何，都绝不能再是 501
+    fs::write(&reg, "contract_version = \"1\"\n\
+        [targets.remote-x]\nadapter = \"command\"\ncommand = \"python\"\nargs = [\"-c\", \"pass\"]\n").unwrap();
+    let r = api::dispatch(&st, &api_body("POST", "/api/publish",
+        "{\"target\":\"remote-x\",\"base_url\":\"https://example.com\"}"));
+    assert_ne!(r.status, 501, "已注册远程目标不得再显示待落地: {}", r.body);
+    assert!(!r.body.contains("待落地"), "{}", r.body);
+
+    // 3) 契约版本不兼容属于发现阶段的配置错误（409 可行动），不是"还没做"
+    fs::write(&reg, "contract_version = \"2\"\n\
+        [targets.remote-x]\nadapter = \"command\"\ncommand = \"python\"\n").unwrap();
+    let v = api::dispatch(&st, &api_body("POST", "/api/publish", "{\"target\":\"remote-x\"}"));
+    assert_eq!(v.status, 409, "{}", v.body);
+    assert!(v.body.contains("契约版本"), "{}", v.body);
+
+    // 4) 未注册目标与坏字段的信任含义不被这次落地合并
+    fs::remove_file(&reg).unwrap();
+    assert_eq!(api::dispatch(&st, &api_body("POST", "/api/publish", "{\"target\":\"remote-x\"}")).status, 501);
+    assert_eq!(api::dispatch(&st, &api_body("POST", "/api/publish", "{\"bogus\":\"x\"}")).status, 400);
+    fs::remove_dir_all(&root).unwrap();
+}

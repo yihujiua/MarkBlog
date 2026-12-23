@@ -8,7 +8,8 @@
       "desc": "cargo test：单元 + CLI 集成测试全绿",
       "tests": ["gate_registry_is_wired_and_unique", "cli_base_url_wins_over_ui_override_layer",
         "api_content_crud_roundtrip", "api_content_bad_inputs_are_actionable",
-        "api_publish_501_is_only_for_unregistered_adapters", "content_write_and_publish_over_wire"],
+        "api_publish_501_is_only_for_unregistered_adapters", "content_write_and_publish_over_wire",
+        "api_publish_remote_target_contract", "remote_publish_adapter_over_wire"],
       "doc": "§8.1"
     },
     {
@@ -20,13 +21,15 @@
     {
       "id": "G-VERIFY",
       "desc": "部署前对即将上传的目录再校验一次，产出 verify-report.json",
-      "tests": ["verify_detects_manifest_mismatch", "verify_default_is_strict_on_local_artifacts"],
+      "tests": ["verify_detects_manifest_mismatch", "verify_default_is_strict_on_local_artifacts",
+        "remote_publish_adapter_over_wire"],
       "doc": "G7"
     },
     {
       "id": "G-IDENTITY",
       "desc": "build-report 与 verify-report 的 digest 一致",
-      "tests": ["build_and_verify_share_one_digest", "content_write_and_publish_over_wire"],
+      "tests": ["build_and_verify_share_one_digest", "content_write_and_publish_over_wire",
+        "remote_publish_adapter_over_wire"],
       "doc": "6.1 保持不变的契约"
     },
     {
