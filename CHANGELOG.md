@@ -11,7 +11,15 @@
 
 ## [Unreleased]
 
-### Added（v0.2.0 后端骨架 · M1 实施中）
+无待发布变更。下一版本 `v0.3.0` 对应 M2 退出条件，见 `docs/PROJECT_PLAN.md` §7.2。
+
+## [0.2.0] - 2026-12-23
+
+控制面骨架（`v0.2.0`，M1 退出条件已执行）。**产物 digest 与 `v0.1.0` 逐字节一致**——
+新增控制面不改变 L4 的任何一个字节，这是本版本最重要的兼容承诺（§6.2）。
+M2 控制面前端代码已合入本版本，但 M2 的退出条件 `v0.3.0` 未执行（见"已知边界"）。
+
+### Added（后端骨架 · M1）
 
 - **控制面后端**：新增 `api` 命令与 `src/api.rs`。进程内调用构建内核、`std::net` 线程池，
   统一响应 `{ ok, data, issues[], warnings[] }`；端点覆盖 `/api/status`、`/api/config`、
@@ -28,9 +36,8 @@
   （`Config::cache_affecting()` 按"影响范围"生成），取代逐一拼字段的写法。
 - **测试**：新增 7 个 API 契约单测（统一响应/错误码/schema/轮询偏移/取消边界/鉴权/请求解析）
   与 2 个 CLI 集成测试（`v0.1.0` digest 兼容断言、真实 HTTP 连线 + UI/CLI digest 一致断言）。
-  当前 `cargo test` 27/27。
 
-### Added（v0.2.0 控制面前端 · M2 实施中）
+### Added（控制面前端 · M2 代码）
 
 - **控制面前端**：新增 `control/`（`index.html` / `style.css` / `api.js` / `views.js` / `app.js`），
   由 `markblog api` 按白名单直出；`index.html` 由 Rust 后端注入版本与部署档位占位符（§4.5）。
@@ -45,19 +52,35 @@
 - **状态契约增强**：`GET /api/status` 增加 `files` / `links` 运行时字段，供概览与报告页展示实时门禁结果。
 - **测试与门禁**：新增 4 个单测（资产白名单/服务端注入/防穿越、status 身份字段、同源校验、
   schema 字段集合与 `CONFIG_SCHEMA` 精确对照）与 2 个 CLI 集成测试（前端 HTTP 连线、
-  控制面资产不进 `dist`）；`scripts/ci.sh` 增至 5 步，新增防漂移门禁（资产齐备、零 CDN/零 node 链、
+  控制面资产不进 `dist`）；`scripts/ci.sh` 从 4 步增至 5 步，新增防漂移门禁（资产齐备、零 CDN/零 node 链、
   前端不硬编码 schema 字段、产物面零控制面代码）。
 
-### Changed
+### Changed（v0.2.0 收口）
 
-- 决策点 D1–D5 全部采纳推荐并写入 ADR；追加 A11（日志轮询）、A12（UI 收窄）、A13（token 环境变量注入）。
+- **G7 第三条入口落地**：`scripts/ci.sh` 增至 6 步、`.github/workflows/ci.yml` 同步，新增 CI 入口
+  身份断言——`build-report` / `verify-report` / `dist/manifest.json` 三者 digest 必须一致、
+  `manifest.base_url` 必须等于 CI 入口 BASE，且默认 `https://example.com` 下锁定
+  `d06d4ef2…`。门禁只断言**产物身份**，不断言长驻预览进程的退出方式：进程生命周期
+  与身份链解耦，正常清理不产生红灯（决策 A14）。
+- **版本三处漂移根治（R7）**：`API_VERSION` 由字面量 `0.2.0-m1` 改为编译期
+  `env!("CARGO_PKG_VERSION")` 注入，`/api/status` 与 UI 注入版本自动等于 `Cargo.toml`；
+  对应单测改为断言 `CARGO_PKG_VERSION`。
+- 决策点 D1–D5 全部采纳推荐并写入 ADR；追加 A11（日志轮询）、A12（UI 收窄）、
+  A13（token 环境变量注入）、A14（设计稿=意图、代码=事实；CI 门禁解耦）。
 - 计划书状态由"待批准"改为"已批准"，§4.5 明确轮询为默认、SSE 仅在基准触发条件下评估。
 
-### 文档/规划
+### 已知边界（不构成本版本缺陷）
 
-- 新增 `docs/PROJECT_PLAN.md`（产品计划书 v1.0 立项稿），定义"控制面 + 静态产物面"产品形态、可扩展体系、配置 UI、后端 API 与 v0.2.0→v1.0.0 路线；`v0.1.0` 代码资产版计划书单独归档至 `docs/archive/`。
-- 本条目为路线记录，**不产生新版本、不新增 tag**；`v0.1.0` 基线保持不变。
-  M1 的退出条件（`release.sh` 通过并打 `v0.2.0`）尚未执行，`Cargo.toml` 版本仍为 `0.1.0`。
+- `PUT /api/config`、内容写操作、`/api/publish` 仍返回**结构化 501**；分别属于
+  `v0.3.0`（M2 退出）与 `v0.4.0`（M3 扩展体系），不在本次发布收口范围内。
+- M2 控制面前端代码已合入 `main`，但 M2 验收条件（覆盖链报告可读、G2 100% 覆盖）与
+  退出条件 `v0.3.0` 未单独执行；版本身份与里程碑状态在计划书 §7.2 分开记录。
+
+### 验证基线
+
+`cargo test` **33/33**；`scripts/ci.sh` **6 步全绿**；零警告编译；`dist` 上线态
+16 文件 / 106 站内链接 / `digest d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2`
+（`--base-url https://example.com`），与 `v0.1.0` 一致。
 
 ## [0.1.0] - 2026-12-23
 

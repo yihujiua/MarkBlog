@@ -16,16 +16,16 @@ if command -v rustup >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep
   CARGO=(cargo +stable-x86_64-pc-windows-gnu)
 fi
 
-echo "[1/5] cargo test"
+echo "[1/6] cargo test"
 "${CARGO[@]}" test
 
-echo "[2/5] build -> dist/"
+echo "[2/6] build -> dist/"
 "${CARGO[@]}" run --quiet -- build --base-url "$BASE" --json > build-report.json
 
-echo "[3/5] verify dist/"
+echo "[3/6] verify dist/"
 "${CARGO[@]}" run --quiet -- verify --base-url "$BASE" > verify-report.json
 
-echo "[4/5] assert identity"
+echo "[4/6] assert identity"
 python - <<'PY'
 import json
 b = json.load(open('build-report.json'))
@@ -35,7 +35,7 @@ assert b['digest'] == v['digest'], (b['digest'], v['digest'])
 print('digest:', v['digest'], '| files:', v['files'], '| links:', v['links'])
 PY
 
-echo "[5/5] assert control-plane isolation"
+echo "[5/6] assert control-plane isolation"
 python - <<'PY'
 from pathlib import Path
 import re
@@ -71,6 +71,29 @@ for f in dist.rglob('*'):
         t = f.read_text(encoding='utf-8', errors='ignore')
         assert 'markblog 控制面' not in t and 'src="/app.js"' not in t, '产物混入控制面代码: ' + str(f)
 print('control assets:', len(assets), '| schema fields:', len(keys), '| dist clean')
+PY
+
+# G7 第三条入口：CI 入口自身也要与 CLI/UI 共用同一 digest 定义。
+# 门禁只断言"产物身份"，不断言"长驻预览进程如何退出"——进程生命周期与身份链必须解耦，
+# 否则一次正常清理就会制造红灯，团队会学会忽略门禁。
+echo "[6/6] assert CI entry identity (G7)"
+BASE="$BASE" python - <<'PY'
+import json, os
+from pathlib import Path
+BASE = os.environ['BASE']
+b = json.load(open('build-report.json'))
+v = json.load(open('verify-report.json'))
+m = json.loads(Path('dist/manifest.json').read_text(encoding='utf-8'))
+ids = {'build-report': b['digest'], 'verify-report': v['digest'], 'manifest': m['digest']}
+assert len(set(ids.values())) == 1, ('CI 入口身份链断裂', ids)
+d = b['digest']
+assert m['base_url'] == BASE, ('产物 base_url 与 CI 入口不一致', m['base_url'], BASE)
+assert v['ok'] and not v['issues'], v['issues']
+# §6.2 兼容承诺：默认部署地址下，v0.2.0 产物字节必须与 v0.1.0 基线一致
+if BASE == 'https://example.com':
+    assert d == 'd06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2', \
+        'v0.1.0 digest 兼容承诺被打破: ' + d
+print('entry=ci | digest:', d, '| base:', BASE, '| G7 三入口同一身份定义')
 PY
 
 echo "CI OK"

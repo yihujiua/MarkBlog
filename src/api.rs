@@ -24,7 +24,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-pub const API_VERSION: &str = "0.2.0-m1";
+/// 契约版本与包版本共用唯一事实来源：编译期从 `Cargo.toml` 注入，
+/// 避免 `Cargo.toml` / tag / `/api/status` 三处版本手工同步漂移（R7）。
+pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 const TASK_DIR: &str = ".markblog-tasks";
 
 /// 控制面前端资产目录（L3）。只由 `markblog api` 服务，**永不复制进产物目录**（A9）。

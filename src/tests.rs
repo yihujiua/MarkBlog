@@ -321,7 +321,8 @@ fn control_assets_are_whitelisted_and_server_rendered() {
     let s = String::from_utf8(html).unwrap();
     assert!(s.starts_with("<!DOCTYPE html>"));
     assert!(!s.contains("{{version}}") && !s.contains("{{mode}}"), "占位符必须由 Rust 后端注入");
-    assert!(s.contains("0.2.0-m1") && s.contains("本机档"));
+    // 版本由 Cargo.toml 编译期注入，契约版本与包版本不可能漂移（R7）
+    assert!(s.contains(env!("CARGO_PKG_VERSION")) && s.contains("本机档"));
     assert!(s.contains("type=\"module\""), "前端必须是原生 ES modules（A3）");
     for (p, mime) in [
         ("/style.css", "text/css; charset=utf-8"),

@@ -29,7 +29,7 @@ echo "[3/5] git 工作区干净"
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && fail "tag $TAG 已存在，请先递增 Cargo.toml 版本"
 echo "[4/5] tag $TAG 未被占用"
 
-# 4) CI 全绿：测试 + 构建候选 + 部署前校验 + digest 身份断言
+# 4) CI 全绿：测试 + 构建候选 + 部署前校验 + 身份断言 + 控制面隔离 + G7 CI 入口身份断言
 echo "[5/5] 运行本地 CI 流水线"
 bash scripts/ci.sh >/dev/null
 echo "      CI OK"
