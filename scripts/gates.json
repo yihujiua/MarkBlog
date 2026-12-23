@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "trust_root": "本文件 + scripts/check_gates.py + 两个 CI 入口中的调用行。元门禁到此终止，不再向下递归（A16）。",
+  "entries": ["scripts/ci.sh", ".github/workflows/ci.yml"],
+  "gates": [
+    {
+      "id": "G-TEST",
+      "desc": "cargo test：单元 + CLI 集成测试全绿",
+      "tests": ["gate_registry_is_wired_and_unique"],
+      "doc": "§8.1"
+    },
+    {
+      "id": "G-BUILD",
+      "desc": "构建部署候选到 dist/，产出 build-report.json",
+      "tests": ["build_and_verify_share_one_digest", "incremental_hits_and_invalidates"],
+      "doc": "6.1 保持不变的契约"
+    },
+    {
+      "id": "G-VERIFY",
+      "desc": "部署前对即将上传的目录再校验一次，产出 verify-report.json",
+      "tests": ["verify_detects_manifest_mismatch", "verify_default_is_strict_on_local_artifacts"],
+      "doc": "G7"
+    },
+    {
+      "id": "G-IDENTITY",
+      "desc": "build-report 与 verify-report 的 digest 一致",
+      "tests": ["build_and_verify_share_one_digest"],
+      "doc": "6.1 保持不变的契约"
+    },
+    {
+      "id": "G-CONTROL-ISOLATION",
+      "desc": "控制面隔离：资产齐备、零 CDN/零 node 链、前端不硬编码 schema 字段、PREVIEW_PATH 前后端一致、产物面零控制面代码",
+      "tests": ["api_schema_field_keys_match_config_schema_exactly", "control_assets_never_enter_dist", "preview_assets_are_whitelisted_and_traversal_safe"],
+      "doc": "A15"
+    },
+    {
+      "id": "G-CI-IDENTITY",
+      "desc": "CI 入口第三条腿：三处 digest 一致、manifest.base_url 对齐、默认 BASE 锁定 v0.1.0 兼容 digest",
+      "tests": ["v010_digest_is_preserved", "api_server_wire_contract_and_shared_digest"],
+      "doc": "G7"
+    },
+    {
+      "id": "G-META",
+      "desc": "元门禁：CI 入口标记 ↔ 注册表 ↔ 回归测试 ↔ 文档锚点四方一致",
+      "tests": ["gate_registry_is_wired_and_unique"],
+      "doc": "A16"
+    }
+  ]
+}

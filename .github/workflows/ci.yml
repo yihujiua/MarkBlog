@@ -13,36 +13,36 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      # 每道门禁以 "# GATE: <id>" 标注，与 scripts/gates.json 双向精确对照（A16 / G-META）
+      # GATE: G-TEST
       - name: Unit + CLI tests
         run: cargo test
 
       # 构建出"部署候选"：base_url 必须是真实线上地址，否则严格校验会挡住
+      # GATE: G-BUILD
       - name: Build deploy candidate
         run: cargo run -- build --base-url https://example.com --json | tee build-report.json
 
       # 部署前对"即将上传的那份目录"再跑一次，防的是产物身份断链
+      # GATE: G-VERIFY
       - name: Verify the exact directory to be uploaded
         run: cargo run -- verify --base-url https://example.com | tee verify-report.json
 
+      # 与 ci.sh 第 5 步共用同一份实现，避免内联复制再次漂移
+      # GATE: G-CONTROL-ISOLATION
+      - name: Assert control-plane isolation
+        run: python3 scripts/check_control_plane.py
+
       # G7 第三条入口：CI 与 CLI/UI 共用同一 digest 定义；只锁产物身份，不锁进程生命周期
+      # GATE: G-IDENTITY
+      # GATE: G-CI-IDENTITY
       - name: Assert CI entry identity (G7)
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          base = 'https://example.com'
-          b = json.load(open('build-report.json'))
-          v = json.load(open('verify-report.json'))
-          m = json.loads(Path('dist/manifest.json').read_text(encoding='utf-8'))
-          ids = {'build-report': b['digest'], 'verify-report': v['digest'], 'manifest': m['digest']}
-          assert len(set(ids.values())) == 1, ('CI 入口身份链断裂', ids)
-          assert v['ok'] and not v['issues'], v['issues']
-          assert m['base_url'] == base, ('产物 base_url 与 CI 入口不一致', m['base_url'])
-          # §6.2 兼容承诺：v0.2.0 产物字节必须与 v0.1.0 基线一致
-          assert b['digest'] == 'd06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2', \
-              'v0.1.0 digest 兼容承诺被打破: ' + b['digest']
-          print('entry=ci | digest:', b['digest'], '| files:', v['files'], '| G7 三入口同一身份定义')
-          PY
+        run: python3 scripts/check_ci_identity.py
+
+      # 元门禁：入口标记 ↔ 注册表 ↔ 回归测试 ↔ 文档锚点四方一致
+      # GATE: G-META
+      - name: Assert gate registry (G-META)
+        run: python3 scripts/check_gates.py
 
       - uses: actions/upload-artifact@v4
         with:

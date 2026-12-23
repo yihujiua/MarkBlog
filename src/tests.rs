@@ -440,3 +440,27 @@ fn api_schema_field_keys_match_config_schema_exactly() {
     assert_eq!(got, want, "UI 表单字段必须与 CONFIG_SCHEMA 完全同源（防漂移）");
     fs::remove_dir_all(&st.root).unwrap();
 }
+
+/// A16 / G-META 薄层：元门禁自身的接线不能被悄悄拆掉。
+/// 用 include_str! 把 CI 资产编译期嵌入——CI 资产被删会直接编译失败；
+/// 与 scripts/check_gates.py 共同构成"检查检查者"，信任根到此终止、不再递归。
+#[test]
+fn gate_registry_is_wired_and_unique() {
+    let sh = include_str!("../scripts/ci.sh");
+    let yml = include_str!("../.github/workflows/ci.yml");
+    let reg = include_str!("../scripts/gates.json");
+    let ids: Vec<&str> = reg.split("\"id\":").skip(1)
+        .map(|s| s.split('"').nth(1).unwrap()).collect();
+    assert!(ids.len() >= 7, "门禁注册表不得为空");
+    let mut uniq = ids.clone();
+    uniq.sort_unstable();
+    uniq.dedup();
+    assert_eq!(uniq.len(), ids.len(), "门禁 id 必须唯一");
+    for (name, text) in [("scripts/ci.sh", sh), (".github/workflows/ci.yml", yml)] {
+        assert!(text.contains("check_gates.py"), "{} 未接上元门禁", name);
+        for id in &ids {
+            assert!(text.contains(&format!("# GATE: {}", id)),
+                "{} 缺少门禁标记 {}", name, id);
+        }
+    }
+}

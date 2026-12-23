@@ -12,6 +12,33 @@
 ## [Unreleased]
 
 下一版本 `v0.3.0` 对应 M2 退出条件，见 `docs/PROJECT_PLAN.md` §7.2。
+本轮按 §11.2 顺序决断先锁护栏（`v0.3.0` 的写路径留到下一轮），**不打新 tag**。
+
+### Added（CI 护栏 · 元门禁四方一致，A16）
+
+- **门禁注册表** `scripts/gates.json`：登记 7 道门禁的 `id` / `desc` / `tests` / `doc`，
+  并显式声明 `trust_root`。`scripts/check_gates.py` 断言「`ci.sh` 与 `ci.yml` 的 `# GATE:`
+  标记集合 ↔ 注册表 id 集合」**精确相等**（双向），且每个门禁的回归测试名真实存在、
+  文档锚点真实存在、两个入口都调用本脚本、`ci.sh` 的 `[x/N]` 步数编号自洽。
+- **消除入口内联复制**：抽出 `scripts/check_control_plane.py` 与
+  `scripts/check_ci_identity.py`，`ci.sh` 与 `ci.yml` 调用同一份实现；
+  原先两处内联 Python 断言的复制本身就是漂移源。
+- **编译期兜底**：`src/tests.rs` 新增 `gate_registry_is_wired_and_unique`，用 `include_str!`
+  把 `ci.sh` / `ci.yml` / `gates.json` 编译期嵌入，删调用或删标记会直接测试失败。
+  元门禁到此为**有限深度**，不再向下递归（A16）。
+- **顺序决断留痕**：`docs/PROJECT_PLAN.md` 补 A16、§11.2、§8.1「元门禁」行与 v1.0-r4；
+  HTML 版由 `scripts/gen_plan_html.py` 重生成。
+- **验收**：`cargo test` **38/38**（25 单测 + 13 CLI），`scripts/ci.sh` **7 步全绿**，
+  零警告；`dist` digest 仍为 `d06d4ef2…`。故意把 `ci.yml` 的一个 `# GATE:` 标记改成
+  未登记 id，G-META 精确报出「缺少 `G-CONTROL-ISOLATION` / 未登记 `G-UNREGISTERED`」并以
+  退出码 1 拒绝，还原后通过——元门禁自身经漂移注入验证有效。
+
+### Fixed（CI 入口等价性）
+
+- **修复真实入口漂移**：`scripts/ci.sh` 头注释宣称与 `.github/workflows/ci.yml` 等价，
+  但 `ci.yml` 只有 4 个 run step，缺 `G-IDENTITY` 与 `G-CONTROL-ISOLATION` 两道门禁。
+  `digest` 只覆盖产物字节，这类"门禁逻辑自身"的漂移既有的身份断言一条也发现不了——
+  现由 G-META 四方一致校验兜住。`ci.yml` 补齐 3 个 step，`ci.sh` 增至 7 步。
 
 ### Added（构建与发布 · 预览弹出链路）
 
