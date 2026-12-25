@@ -52,6 +52,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("static/code.js", include_str!("../static/code.js")),
     ("static/icons.svg", include_str!("../static/icons.svg")),
     ("static/favicon.svg", include_str!("../static/favicon.svg")),
+    ("static/fonts/OFL-Syne.txt", include_str!("../static/fonts/OFL-Syne.txt")),
     ("static/style.css", include_str!("../static/style.css")),
     ("i18n/en.toml", include_str!("../i18n/en.toml")),
     ("i18n/zh-CN.toml", include_str!("../i18n/zh-CN.toml")),
@@ -63,6 +64,11 @@ pub const FILES: &[(&str, &str)] = &[
     ("themes/console/templates/home.html", include_str!("../themes/console/templates/home.html")),
     ("themes/console/templates/post.html", include_str!("../themes/console/templates/post.html")),
     ("themes/console/static/style.css", include_str!("../themes/console/static/style.css")),
+];
+
+/// 二进制资源（字体 woff2）：与文本分开用 include_bytes! 内嵌并逐字节校验。
+pub const BINARY_FILES: &[(&str, &[u8])] = &[
+    ("static/fonts/syne-latin-variable.woff2", include_bytes!("../static/fonts/syne-latin-variable.woff2")),
 ];
 
 /// 在 `dir` 初始化站点。目标目录不存在则创建；已存在且非空（或已有 blog.toml）拒绝，不覆盖任何文件。
@@ -86,6 +92,13 @@ pub fn init(dir: &Path) -> Result<PathBuf, String> {
             fs::create_dir_all(parent).map_err(|e| format!("创建目录失败 {}: {}", parent.display(), e))?;
         }
         fs::write(&dst, content).map_err(|e| format!("写入 {} 失败: {}", dst.display(), e))?;
+    }
+    for (rel, bytes) in BINARY_FILES {
+        let dst = dir.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败 {}: {}", parent.display(), e))?;
+        }
+        fs::write(&dst, bytes).map_err(|e| format!("写入 {} 失败: {}", dst.display(), e))?;
     }
     Ok(dir.to_path_buf())
 }

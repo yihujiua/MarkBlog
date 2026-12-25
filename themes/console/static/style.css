@@ -1,3 +1,12 @@
+/* 自托管字体：Syne（SIL OFL，Latin 子集可变字重 600–800）；中文继续回退系统字体，不加载 CJK Web Font。 */
+@font-face {
+  font-family: "Syne";
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: swap;
+  src: url("fonts/syne-latin-variable.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 /* console 主题：工业控制台风格首页 + 阅读面板；支持昼夜主题（自动按时间 + 手动三态）。纯 CSS，无外链字体/CDN。 */
 :root,
 html[data-theme="dark"] {

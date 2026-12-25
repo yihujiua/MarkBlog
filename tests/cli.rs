@@ -1139,3 +1139,32 @@ fn console_home_visual_icons_and_favicon() {
     }
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// 方案 A：console 主题自托管 Syne（Latin 子集 woff2 + OFL 许可），中文继续系统字体。
+#[test]
+fn syne_font_is_self_hosted_for_console() {
+    let p = setup("font");
+    let repo = project_root();
+    for d in ["templates", "static", "i18n", "themes"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    assert!(run(&p, &["config", "set", "theme", "console"]).status.success());
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    let font = p.join("dist/static/fonts/syne-latin-variable.woff2");
+    assert!(font.is_file(), "构建产物缺少自托管 Syne woff2");
+    let bytes = fs::read(&font).unwrap();
+    assert!(bytes.len() > 1000 && &bytes[..4] == b"wOF2", "不是合法 woff2 字体");
+    assert!(p.join("dist/static/fonts/OFL-Syne.txt").is_file(), "缺少 OFL 许可文件");
+    let css = fs::read_to_string(p.join("dist/static/style.css")).unwrap();
+    assert!(css.contains("@font-face") && css.contains("font-family: \"Syne\""), "缺少 Syne @font-face");
+    assert!(css.contains("syne-latin-variable.woff2") && css.contains("font-display: swap"), "缺少本地字体源/swap");
+    assert!(css.contains("--font-display: \"Syne\""), "展示字体栈应指向 Syne");
+    let home = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(home.contains("syne-latin-variable.woff2") && home.contains("rel=\"preload\""), "console 应预加载 Syne woff2");
+    fs::remove_dir_all(&p).unwrap();
+}

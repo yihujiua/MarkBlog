@@ -13,6 +13,10 @@
 
 ### Added
 
+- 字体：console 主题自托管 **Syne**（SIL OFL，Latin 子集可变字重 600–800，`static/fonts/syne-latin-variable.woff2`，
+  34KB + `static/fonts/OFL-Syne.txt` 许可）；`@font-face` 限定 Latin `unicode-range` 并使用 `font-display: swap`，
+  中文继续回退系统字体（不加载 CJK Web Font）；console base 预加载 woff2；`scaffold` 新增 `BINARY_FILES` 用
+  `include_bytes!` 内嵌字体并逐字节校验；新增回归 `syne_font_is_self_hosted_for_console`。
 - markblog 图标系统与首页视觉升级：新增 `static/icons.svg` SVG sprite（导航、搜索、昼夜、终端、Docker、
   verify 盾牌、Git 发布、主题、i18n、双语、Emacs 编辑器、文档等 18 个 24×24 线性图标）与 `static/favicon.svg`；
   四个主题统一改用 sprite 图标并挂 favicon；console 首页升级为 Hero 双栏（左侧标题/简介/CTA/统计，右侧纯 HTML/CSS
