@@ -8,3 +8,8 @@ language = "zh-CN"
 utc_offset = "+08:00"
 # 首页每页文章数；超出部分生成 page/N.html，归档页按年份聚合
 page_size = 10
+
+# 规模配置（默认旧行为 = 0 / single / 600；以下为推荐的大站点设置）
+tag_page_size = 10
+archive_layout = "year"
+search_excerpt_chars = 200

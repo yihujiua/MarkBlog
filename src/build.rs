@@ -197,8 +197,46 @@ fn pagination_html(cur: usize, total: usize, i18n: &I18n, bp: &str) -> String {
     s
 }
 
+/// 通用分节分页导航（标签页 / 年份归档页）：链接路径由 `url_for(n)` 提供（不含 base_path）。
+fn section_pagination_html(
+    cur: usize, total: usize, i18n: &I18n, bp: &str, url_for: &dyn Fn(usize) -> String,
+) -> String {
+    if total <= 1 { return String::new(); }
+    let mut s = String::from("<nav class=\"pagination\" aria-label=\"分页\">");
+    if cur > 1 {
+        s.push_str(&format!("<a class=\"prev\" href=\"{}{}\">&larr; {}</a>",
+            bp, url_for(cur - 1), esc(i18n.get("i18n_prev"))));
+    } else {
+        s.push_str(&format!("<span class=\"prev disabled\">&larr; {}</span>", esc(i18n.get("i18n_prev"))));
+    }
+    let mut prev = 0usize;
+    for n in 1..=total {
+        if n == 1 || n == total || n.abs_diff(cur) <= 2 {
+            if prev != 0 && n - prev > 1 {
+                s.push_str("<span class=\"ellipsis\">…</span>");
+            }
+            if n == cur {
+                s.push_str(&format!("<span class=\"current\">{}</span>", n));
+            } else {
+                s.push_str(&format!("<a href=\"{}{}\">{}</a>", bp, url_for(n), n));
+            }
+            prev = n;
+        }
+    }
+    if cur < total {
+        s.push_str(&format!("<a class=\"next\" href=\"{}{}\">{} &rarr;</a>",
+            bp, url_for(cur + 1), esc(i18n.get("i18n_next"))));
+    } else {
+        s.push_str(&format!("<span class=\"next disabled\">{} &rarr;</span>", esc(i18n.get("i18n_next"))));
+    }
+    s.push_str(&format!("<span class=\"page-indicator\">{}</span>",
+        esc(&i18n.format2("i18n_page_indicator", &cur.to_string(), &total.to_string()))));
+    s.push_str("</nav>");
+    s
+}
+
 /// 构建期搜索索引：纯静态 JSON，服务层不新增任何端点。
-fn search_index(posts: &[Post]) -> String {
+fn search_index(posts: &[Post], excerpt_chars: usize) -> String {
     let mut s = String::from("{\"posts\":[\n");
     for (i, p) in posts.iter().enumerate() {
         if i > 0 {
@@ -211,7 +249,7 @@ fn search_index(posts: &[Post]) -> String {
             util::json_str(&p.url()),
             util::json_str(&p.meta.date),
             tags.join(","),
-            util::json_str(&p.search_text(600))
+            util::json_str(&p.search_text(excerpt_chars))
         ));
     }
     s.push_str("\n]}\n");
@@ -480,36 +518,109 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
         artifacts.push((rel, html));
     }
 
-    // 3) 标签页
-    let cloud: String = by_tag
-        .iter()
-        .map(|(t, ps)| {
-            format!(
+    // 3) 标签页（tag_page_size > 0 时启用标签云按篇数排序 + 标签分页；= 0 保持旧输出）
+    let tag_page_size = cfg.tag_page_size;
+    let cloud: String = if tag_page_size > 0 {
+        let mut entries: Vec<(&String, &Vec<&Post>)> = by_tag.iter().collect();
+        entries.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+        entries.iter()
+            .map(|(t, ps)| format!(
                 "<a class=\"tag tag-lg\" href=\"{}/tags/{}.html\">#{} <sup>{}</sup></a>",
                 bp, url_tag(t), esc(t), ps.len()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+            ))
+            .collect::<Vec<_>>().join(" ")
+    } else {
+        by_tag.iter()
+            .map(|(t, ps)| format!(
+                "<a class=\"tag tag-lg\" href=\"{}/tags/{}.html\">#{} <sup>{}</sup></a>",
+                bp, url_tag(t), esc(t), ps.len()
+            ))
+            .collect::<Vec<_>>().join(" ")
+    };
     let tv = [("tags", cloud.as_str())];
     let tag_page_content = tfill(tpls.tags(), &tv, &i18n, r)?;
     artifacts.push(("tags/index.html".into(),
         page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_tags"), &tag_page_content)?));
 
     for (tag, ps) in &by_tag {
-        let items: String = ps.iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
+        let slug = url_tag(tag);
         let heading = format!("#{}", tag);
-        let empty = "";
-        let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", empty)];
-        let content = tfill(tpls.index(), &v, &i18n, r)?;
-        let html = page(&tpls, &cfg, &i18n, r, &heading, &content)?;
-        artifacts.push((format!("tags/{}.html", url_tag(tag)), html));
+        if tag_page_size == 0 {
+            let items: String = ps.iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
+            let empty = "";
+            let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", empty)];
+            let content = tfill(tpls.index(), &v, &i18n, r)?;
+            let html = page(&tpls, &cfg, &i18n, r, &heading, &content)?;
+            artifacts.push((format!("tags/{}.html", slug), html));
+        } else {
+            let total = (ps.len() + tag_page_size - 1) / tag_page_size;
+            for i in 0..total {
+                let start = i * tag_page_size;
+                let end = (start + tag_page_size).min(ps.len());
+                let items: String = ps[start..end].iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
+                let pagination = if total > 1 {
+                    let slug_owned = slug.clone();
+                    section_pagination_html(i + 1, total, &i18n, &bp, &move |n| {
+                        if n == 1 { format!("/tags/{}.html", slug_owned) }
+                        else { format!("/tags/{}/page/{}.html", slug_owned, n) }
+                    })
+                } else { String::new() };
+                let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", pagination.as_str())];
+                let content = tfill(tpls.index(), &v, &i18n, r)?;
+                let title = if i == 0 { heading.clone() } else { format!("{} · 第 {} 页", heading, i + 1) };
+                let html = page(&tpls, &cfg, &i18n, r, &title, &content)?;
+                let rel = if i == 0 { format!("tags/{}.html", slug) } else { format!("tags/{}/page/{}.html", slug, i + 1) };
+                artifacts.push((rel, html));
+            }
+        }
     }
 
-    // 4) 年份归档
-    let (archive_html, year_count) = archive_content(&tpls, &posts, &i18n, r, &bp)?;
-    artifacts.push(("archive/index.html".into(),
-        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
+    // 4) 年份归档：single 保持旧单页输出；year 生成 /archive/ 索引 + /archive/YYYY/ 每年独立页
+    let by_year: BTreeMap<&str, Vec<&Post>> = {
+        let mut m: BTreeMap<&str, Vec<&Post>> = BTreeMap::new();
+        for p in &posts {
+            let y = p.meta.date.get(..4).unwrap_or("未知");
+            m.entry(y).or_default().push(p);
+        }
+        m
+    };
+    let year_count = by_year.len();
+    if cfg.archive_layout == "single" {
+        let (archive_html, _) = archive_content(&tpls, &posts, &i18n, r, &bp)?;
+        artifacts.push(("archive/index.html".into(),
+            page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
+    } else {
+        let index_sections: String = by_year.iter().rev().map(|(y, ps)| format!(
+            "<section class=\"archive-year\"><h2><a href=\"{}/archive/{}/\">{}</a> <sup>{}</sup></h2></section>",
+            bp, esc(y), esc(y), esc(&i18n.format1("i18n_articles", &ps.len().to_string()))
+        )).collect::<Vec<_>>().join("\n");
+        let archive_html = tfill(tpls.archive(), &[("years", index_sections.as_str())], &i18n, r)?;
+        artifacts.push(("archive/index.html".into(),
+            page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
+        let archive_page_size = cfg.page_size.max(1);
+        for (y, ps) in &by_year {
+            let total = (ps.len() + archive_page_size - 1) / archive_page_size;
+            for i in 0..total {
+                let start = i * archive_page_size;
+                let end = (start + archive_page_size).min(ps.len());
+                let items: String = ps[start..end].iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
+                let heading = format!("{} · {}", y, i18n.format1("i18n_articles", &ps.len().to_string()));
+                let pagination = if total > 1 {
+                    let y_owned = y.to_string();
+                    section_pagination_html(i + 1, total, &i18n, &bp, &move |n| {
+                        if n == 1 { format!("/archive/{}/", y_owned) }
+                        else { format!("/archive/{}/page/{}.html", y_owned, n) }
+                    })
+                } else { String::new() };
+                let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", pagination.as_str())];
+                let content = tfill(tpls.index(), &v, &i18n, r)?;
+                let title = if i == 0 { heading.clone() } else { format!("{} · 第 {} 页", heading, i + 1) };
+                let html = page(&tpls, &cfg, &i18n, r, &title, &content)?;
+                let rel = if i == 0 { format!("archive/{}/index.html", y) } else { format!("archive/{}/page/{}.html", y, i + 1) };
+                artifacts.push((rel, html));
+            }
+        }
+    }
 
     // 5) RSS 2.0（pubDate 须为 RFC 822）
     let mut rss = String::from(
@@ -541,6 +652,23 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     }
     urls.extend(posts.iter().map(|p| format!("{}{}", base, p.url())));
     urls.extend(by_tag.keys().map(|t| format!("{}/tags/{}.html", base, url_tag(t))));
+    if tag_page_size > 0 {
+        for (t, ps) in &by_tag {
+            let total = (ps.len() + tag_page_size - 1) / tag_page_size;
+            for n in 2..=total {
+                urls.push(format!("{}/tags/{}/page/{}.html", base, url_tag(t), n));
+            }
+        }
+    }
+    if cfg.archive_layout == "year" {
+        for (y, ps) in &by_year {
+            urls.push(format!("{}/archive/{}/", base, y));
+            let total = (ps.len() + cfg.page_size.max(1) - 1) / cfg.page_size.max(1);
+            for n in 2..=total {
+                urls.push(format!("{}/archive/{}/page/{}.html", base, y, n));
+            }
+        }
+    }
     for u in urls {
         sm.push_str(&format!("<url><loc>{}</loc></url>\n", esc(&u)));
     }
@@ -548,7 +676,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     artifacts.push(("sitemap.xml".into(), sm));
 
     // 7) 构建期搜索索引
-    artifacts.push(("search-index.json".into(), search_index(&posts)));
+    artifacts.push(("search-index.json".into(), search_index(&posts, cfg.search_excerpt_chars)));
 
     // 8) 404 与 robots：让产物目录拷到任意静态服务器即可用
     let nf = format!(

@@ -6,7 +6,7 @@ markblog is a **pure-CLI Rust static site generator** (v0.7.0, 3 external crates
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"   # cargo is not always on non-interactive PATH
-cargo test                              # 34 tests (15 unit in src/tests.rs + 19 CLI in tests/cli.rs)
+cargo test                              # 35 tests (15 unit in src/tests.rs + 20 CLI in tests/cli.rs)
 cargo test --test cli <test_name>       # run one CLI test
 bash scripts/ci.sh                      # 8 gates, needs python3; writes ignored build/verify reports
 bash scripts/test_emacs.sh              # 8 ERT tests, runs emacs --batch -Q (zero external packages)
@@ -42,4 +42,5 @@ bash scripts/demo.sh                    # builds example demo into ignored demo/
 - Runtime artifacts are gitignored: `dist*/`, `preview*/`, `demo/`, `publish*/`, `.markblog-cache-*.json`, `build-report.json`, `verify-report.json`; never commit them or hand-edit generated output.
 - Releases: commit style `<type>: <imperative>`; `Cargo.toml` version is the single source of truth, `CHANGELOG.md` must have matching `## [x.y.z]` section, tag is annotated `v<version>`. `v0.7.0` tag already exists; bump version before next tag. Release script does not commit, push, or deploy.
 - GitHub Pages deploy: `.github/workflows/pages.yml` builds with auto-computed project-page `base_url` and deploys `dist/` via Pages artifact; Markdown root-relative links in posts are rewritten with `base_path` at build time.
+- Large-site options (`tag_page_size`, `archive_layout`, `search_excerpt_chars`) default to legacy values (`0`/`single`/`600`) so the fixture digest stays unchanged; repo `blog.toml` and `src/scaffold.rs` enable recommended values (`10`/`year`/`200`).
 - P0 (`v0.6.0`) and P1-A/P1-B (`v0.7.0`: assets CLI, Emacs assets-add, publish recipes GitHub Pages/Netlify/S3, full-chain CLI test) are done; `v0.7.0` is tagged. Remaining work is P2 in `docs/ITERATION_PLAN.md` (E3–E6/E8 extension contracts — demand-driven, not scheduled).

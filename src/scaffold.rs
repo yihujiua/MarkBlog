@@ -13,6 +13,9 @@ language = "zh-CN"
 page_size = 10
 theme = "default"
 utc_offset = "+08:00"
+tag_page_size = 10
+archive_layout = "year"
+search_excerpt_chars = 200
 "#;
 
 const SAMPLE_POST: &str = r#"+++

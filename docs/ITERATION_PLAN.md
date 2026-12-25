@@ -193,3 +193,22 @@ v0.7.0 ─▶ P1-7 ─▶ P1-8 ─▶ P1-9(v0.8.0)
 - 每个迭代开工前：确认上一迭代退出条件全部满足；把本迭代任务拆成待办并逐项勾选。
 - 每个迭代收口：在容器内执行 `scripts/env.sh ci`、更新 `CHANGELOG.md`、刷新 `docs/PROJECT_PLAN.md` §8.1 测试/门禁统计、执行 `scripts/release.sh --tag`。
 - **统一入口**：`scripts/env.sh test`（单测）、`scripts/env.sh ci`（全流水线）、`scripts/env.sh clean`（用完只留缓存）；`scripts/ci.sh` 在容器内运行，保持既有门禁链与 A16 四方一致；`markblog` 产品命令一律通过一次性容器或发布二进制执行。
+
+---
+
+## 9. 大数据量 Backlog（暂不实施，按数据触发）
+
+已实施（v0.7.x 后续）：
+- 标签云按篇数排序（`tag_page_size > 0` 时）、标签分页（`/tags/<tag>.html` + `/tags/<tag>/page/N.html`）、
+  按年归档（`/archive/` 索引 + `/archive/YYYY/`，年内超过 `page_size` 再分页），sitemap 同步；
+- 搜索索引每篇摘录字符数可配（`search_excerpt_chars`，推荐 200；默认 600 保持旧 digest 兼容）。
+
+暂不实施、以后文章量庞大时再处理（记录在案）：
+- 内容组织：frontmatter 可选 `series`、系列索引页与上一篇/下一篇导航；
+- 内容检索：`markblog list --tag/--year/--draft/--limit/--offset` 过滤，`markblog search <query>` CLI；
+- 搜索索引分片（按年/标签拆分、按需加载正文），当前单文件精简索引可支撑数百到上千篇；
+- 500/1000 篇基准测试（`build` / `verify` / 单篇增量耗时），根据数据决定是否做文章级增量缓存；
+- 大站点静态资源复制优化（未变化 `static/` 文件复用旧产物硬链接/跳过复制，保持 staging→原子提交）；
+- 图片处理：压缩/响应式/懒加载提示与 GitHub Pages 1GB 站点/100GB 流量限制说明；
+- sitemap 达到 50k URL 上限时的分片方案（`sitemap-index.xml`）；
+- 标签/归档导航仅在数据规模需要时再考虑进一步交互增强（如按年份+标签组合筛选）。

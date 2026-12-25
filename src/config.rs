@@ -23,6 +23,9 @@ pub const CONFIG_SCHEMA: &[ConfigField] = &[
     ConfigField { key: "page_size", ty: "int", group: "content", i18n_key: "cfg_page_size", affects_cache: true, sensitive: false },
     ConfigField { key: "theme", ty: "enum", group: "theme-i18n", i18n_key: "cfg_theme", affects_cache: true, sensitive: false },
     ConfigField { key: "utc_offset", ty: "string", group: "site", i18n_key: "cfg_utc_offset", affects_cache: true, sensitive: false },
+    ConfigField { key: "tag_page_size", ty: "int", group: "content", i18n_key: "cfg_tag_page_size", affects_cache: true, sensitive: false },
+    ConfigField { key: "archive_layout", ty: "enum", group: "content", i18n_key: "cfg_archive_layout", affects_cache: true, sensitive: false },
+    ConfigField { key: "search_excerpt_chars", ty: "int", group: "content", i18n_key: "cfg_search_excerpt_chars", affects_cache: true, sensitive: false },
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +40,12 @@ pub struct Config {
     pub theme: String,
     /// 本地时区偏移（"+08:00"）：决定 `new` 的默认日期与页脚年份，不依赖平台时区 API。
     pub utc_offset: String,
+    /// 标签页每页文章数；0 = 不翻页（旧行为，保默认 digest 兼容）。
+    pub tag_page_size: usize,
+    /// 归档布局：single = 单页全部年份（旧行为）/ year = 年份索引 + 每年独立页面。
+    pub archive_layout: String,
+    /// 搜索索引每篇正文摘录的字符上限（600 = 旧行为）。
+    pub search_excerpt_chars: usize,
 }
 
 impl Default for Config {
@@ -50,6 +59,9 @@ impl Default for Config {
             page_size: 10,
             theme: "default".into(),
             utc_offset: "+08:00".into(),
+            tag_page_size: 0,
+            archive_layout: "single".into(),
+            search_excerpt_chars: 600,
         }
     }
 }
@@ -75,6 +87,15 @@ impl Config {
             return Err(format!("theme 非法: {:?}（只允许单层目录名）", self.theme));
         }
         crate::util::parse_utc_offset(&self.utc_offset)?;
+        if !matches!(self.archive_layout.as_str(), "single" | "year") {
+            return Err(format!("archive_layout 非法: {:?}（可用 single|year）", self.archive_layout));
+        }
+        if self.page_size == 0 {
+            return Err("page_size 必须大于 0".into());
+        }
+        if self.search_excerpt_chars == 0 {
+            return Err("search_excerpt_chars 必须大于 0".into());
+        }
         self.set_base_url(None)
     }
 
@@ -133,6 +154,9 @@ impl Config {
             "page_size" => self.page_size.to_string(),
             "theme" => self.theme.clone(),
             "utc_offset" => self.utc_offset.clone(),
+            "tag_page_size" => self.tag_page_size.to_string(),
+            "archive_layout" => self.archive_layout.clone(),
+            "search_excerpt_chars" => self.search_excerpt_chars.to_string(),
             _ => return None,
         })
     }
@@ -161,11 +185,28 @@ pub fn schema_field(key: &str) -> Result<&'static ConfigField, String> {
 fn apply_value(cfg: &mut Config, key: &str, raw: &str) -> Result<(), String> {
     let f = schema_field(key)?;
     match (f.ty, key) {
-        ("int", _) => {
+        ("int", "page_size") => {
             let n = raw.trim().parse::<usize>()
                 .map_err(|_| format!("{} 必须是正整数: {:?}", key, raw))?;
             if n == 0 { return Err(format!("{} 必须大于 0", key)) }
             cfg.page_size = n;
+        }
+        ("int", "tag_page_size") => {
+            cfg.tag_page_size = raw.trim().parse::<usize>()
+                .map_err(|_| format!("{} 必须是非负整数: {:?}", key, raw))?;
+        }
+        ("int", "search_excerpt_chars") => {
+            let n = raw.trim().parse::<usize>()
+                .map_err(|_| format!("{} 必须是正整数: {:?}", key, raw))?;
+            if n == 0 { return Err(format!("{} 必须大于 0", key)) }
+            cfg.search_excerpt_chars = n;
+        }
+        ("enum", "archive_layout") => {
+            let v = raw.trim();
+            if !matches!(v, "single" | "year") {
+                return Err(format!("archive_layout 非法: {:?}（可用 single|year）", raw));
+            }
+            cfg.archive_layout = v.to_string();
         }
         ("url", _) => {
             cfg.set_base_url(Some(raw.trim()))?;
@@ -214,7 +255,7 @@ fn toml_literal(key: &str, value: &str) -> Result<String, String> {
         "int" => {
             let n = value.trim().parse::<usize>()
                 .map_err(|_| format!("{} 必须是正整数: {:?}", key, value))?;
-            if n == 0 { return Err(format!("{} 必须大于 0", key)) }
+            if n == 0 && key != "tag_page_size" { return Err(format!("{} 必须大于 0", key)) }
             Ok(n.to_string())
         }
         _ => Ok(crate::util::json_str(value)),

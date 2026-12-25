@@ -11,6 +11,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- 大规模站点配置项（默认保持旧输出，fixture digest `d06d4ef2…` 不变；`init` 生成新站点默认启用推荐值）：
+  - `tag_page_size`（默认 `0`，推荐 `10`）：标签云按文章数倒序，标签页分页（`/tags/<tag>.html` 为第 1 页，
+    后续 `/tags/<tag>/page/N.html`，窗口式分页导航）；
+  - `archive_layout`（默认 `single`，推荐 `year`）：`/archive/` 年份索引 + `/archive/YYYY/` 每年独立页面，
+    年内文章超过 `page_size` 时继续分页；
+  - `search_excerpt_chars`（默认 `600`，推荐 `200`）：搜索索引每篇正文摘录上限，显著降低 `search-index.json` 体积；
+  - sitemap 同步收录标签分页、年份归档页；新增回归
+    `scaled_site_paginates_tags_archives_and_compacts_search`。
+- `docs/ITERATION_PLAN.md` 新增 §9 大数据量 backlog（series、列表过滤/CLI 搜索、索引分片、500 篇基准、
+  静态资源复用、图片与 Pages 体积限制、sitemap 分片），暂不实施，按数据触发。
+
 ### Changed
 
 - 博客文章重写为 markblog 项目系列：8 篇已发布（架构、入门、写作与资源、配置命令、主题/i18n、构建发布与 GitHub Pages、Docker 环境、Emacs 集成）+ 1 篇草稿（治理与路线图）；删除旧示例文章。

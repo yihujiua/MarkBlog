@@ -758,3 +758,74 @@ draft = false
     assert!(v.status.success(), "{}", stdout(&v));
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// 大数据量基础能力：标签云按篇数排序 + 标签分页 + 按年归档（每年可分页）+ 搜索摘要瘦身。
+#[test]
+fn scaled_site_paginates_tags_archives_and_compacts_search() {
+    let p = setup("scale");
+    // 25 篇同标签文章 + 1 篇 2025 年文章，跨两个年份
+    for i in 1..=25 {
+        let date = format!("2026-06-{:02}", (i % 28) + 1);
+        let body = format!("# common {}\n\n{}", i, "正文".repeat(150));
+        fs::write(p.join(format!("posts/{}-common-{:02}.md", date, i)), format!(
+            "+++\ntitle = \"Common {}\"\ndate = \"{}\"\ndescription = \"d\"\ntags = [\"common\"]\ndraft = false\n+++\n\n{}\n",
+            i, date, body)).unwrap();
+    }
+    fs::write(p.join("posts/2025-03-01-old-post.md"), format!(
+        "+++\ntitle = \"Old\"\ndate = \"2025-03-01\"\ndescription = \"d\"\ntags = [\"rare\"]\ndraft = false\n+++\n\n# Old\n\n{}TAIL_MARKER_SHOULD_BE_TRUNCATED",
+        "长".repeat(200))).unwrap();
+
+    for (k, v) in [("tag_page_size", "10"), ("archive_layout", "year"), ("search_excerpt_chars", "80")] {
+        let r = run(&p, &["config", "set", k, v]);
+        assert!(r.status.success(), "{}: {}", k, stderr(&r));
+    }
+    let list = run(&p, &["config", "list", "--json"]);
+    assert!(list.status.success());
+    let lj = stdout(&list);
+    for k in ["tag_page_size", "archive_layout", "search_excerpt_chars"] {
+        assert!(lj.contains(&format!("\"key\":\"{}\"", k)), "缺少配置项 {}: {}", k, lj);
+    }
+
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--json"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    // 标签云：common(25 篇) 排在 rare/rust 前面
+    let tags_index = fs::read_to_string(p.join("dist/tags/index.html")).unwrap();
+    let pos = |needle: &str| tags_index.find(needle).unwrap_or_else(|| panic!("缺少 {}", needle));
+    assert!(pos("#common") < pos("#rare"), "标签云应按篇数倒序: {}", tags_index);
+    assert!(tags_index.contains("<sup>25</sup>"), "标签应显示篇数");
+
+    // 标签分页：tags/common.html + tags/common/page/{2,3}.html
+    for rel in ["tags/common.html", "tags/common/page/2.html", "tags/common/page/3.html"] {
+        assert!(p.join("dist").join(rel).is_file(), "缺少标签分页 {}", rel);
+    }
+    let t1 = fs::read_to_string(p.join("dist/tags/common.html")).unwrap();
+    assert!(t1.contains("href=\"/blog/tags/common/page/2.html\""), "{}", t1);
+    let t2 = fs::read_to_string(p.join("dist/tags/common/page/2.html")).unwrap();
+    assert!(t2.contains("href=\"/blog/tags/common.html\"") && t2.contains("href=\"/blog/tags/common/page/3.html\""), "{}", t2);
+
+    // 按年归档：/archive/ 年份索引 + 每年页面 + 2026 年分页
+    let arch = fs::read_to_string(p.join("dist/archive/index.html")).unwrap();
+    assert!(arch.contains("href=\"/blog/archive/2026/\""), "{}", arch);
+    assert!(arch.contains("href=\"/blog/archive/2025/\""), "{}", arch);
+    assert!(p.join("dist/archive/2025/index.html").is_file());
+    assert!(p.join("dist/archive/2026/index.html").is_file());
+    assert!(p.join("dist/archive/2026/page/2.html").is_file());
+    assert!(p.join("dist/archive/2026/page/3.html").is_file());
+    let a26 = fs::read_to_string(p.join("dist/archive/2026/index.html")).unwrap();
+    assert!(a26.contains("href=\"/blog/archive/2026/page/2.html\""), "{}", a26);
+
+    // 搜索索引瘦身：每篇正文截断到 80 字符，索引里不再出现尾部标记
+    let search = fs::read_to_string(p.join("dist/search-index.json")).unwrap();
+    assert!(!search.contains("TAIL_MARKER_SHOULD_BE_TRUNCATED"), "搜索索引未按配置截断: {}", &search[..search.len().min(500)]);
+
+    // sitemap 包含分页与年份页面
+    let sm = fs::read_to_string(p.join("dist/sitemap.xml")).unwrap();
+    for u in ["/blog/tags/common/page/2.html", "/blog/archive/2026/page/2.html", "/blog/archive/2025/"] {
+        assert!(sm.contains(u), "sitemap 缺少 {}: {}", u, sm);
+    }
+    fs::remove_dir_all(&p).unwrap();
+}
