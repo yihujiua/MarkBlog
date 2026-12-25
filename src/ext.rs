@@ -56,7 +56,7 @@ impl Renderer for DefaultRenderer {
     }
 }
 
-/// 已注册的扩展实现集合。控制面后端启动时构建一次，构建内核只读它。
+/// 已注册的扩展实现集合。CLI 启动时构建一次，构建内核只读它。
 pub struct Extensions {
     pub content: Box<dyn ContentSource>,
     pub renderer: Box<dyn Renderer>,
@@ -70,7 +70,7 @@ impl Extensions {
         }
     }
 
-    /// 供 GET /api/extensions 展示：ID / 版本 / 健康状态。
+    /// 供 `doctor` 展示：ID / 版本 / 健康状态。
     pub fn registry(&self) -> Vec<(&str, &str, &str)> {
         vec![
             ("E1", self.content.id(), self.content.contract_version()),

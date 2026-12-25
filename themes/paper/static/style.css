@@ -1,0 +1,35 @@
+/* paper 主题：暖色纸面、宽行距、克制边框，逐文件覆盖默认样式。 */
+:root {
+  --paper-bg: #f7f3ea;
+  --paper-ink: #2c2a26;
+  --paper-muted: #7a7266;
+  --paper-accent: #8a4b2f;
+  --paper-rule: #ddd3c2;
+}
+body.paper {
+  margin: 0;
+  background: var(--paper-bg);
+  color: var(--paper-ink);
+  font: 17px/1.75 "Noto Serif SC", Georgia, "Songti SC", serif;
+}
+.paper .wrap { max-width: 720px; margin: 0 auto; padding: 0 22px; }
+.paper .site-head { border-bottom: 1px solid var(--paper-rule); padding: 26px 0 14px; }
+.paper .site-head .wrap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.paper .brand { color: var(--paper-ink); font-size: 22px; font-weight: 700; letter-spacing: .04em; text-decoration: none; }
+.paper .tagline { color: var(--paper-muted); font-size: 13px; }
+.paper .site-head nav { margin-left: auto; display: flex; gap: 12px; font-size: 13px; }
+.paper .site-head nav a { color: var(--paper-accent); text-decoration: none; }
+.paper .search-box { flex: 1 1 100%; }
+.paper .search-box input { width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--paper-rule); background: #fffdf8; color: inherit; font: inherit; }
+.paper main { padding: 28px 22px 40px; }
+.paper h1, .paper h2, .paper h3 { line-height: 1.3; font-weight: 700; }
+.paper h1 { font-size: 28px; margin: 0 0 18px; }
+.paper a { color: var(--paper-accent); }
+.paper .post-list { list-style: none; padding: 0; }
+.paper .post-list li { padding: 14px 0; border-bottom: 1px solid var(--paper-rule); }
+.paper .post-meta, .paper footer { color: var(--paper-muted); font-size: 12px; }
+.paper pre { background: #efe8da; padding: 14px; overflow-x: auto; border-radius: 4px; }
+.paper code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+.paper img { max-width: 100%; height: auto; }
+.paper footer { padding: 20px 22px 40px; border-top: 1px solid var(--paper-rule); }
+.paper .search-results { background: #fffdf8; border: 1px solid var(--paper-rule); padding: 8px; }

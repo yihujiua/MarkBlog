@@ -29,15 +29,20 @@ jobs:
         run: cargo run -- verify --base-url https://example.com | tee verify-report.json
 
       # 与 ci.sh 第 5 步共用同一份实现，避免内联复制再次漂移
-      # GATE: G-CONTROL-ISOLATION
-      - name: Assert control-plane isolation
-        run: python3 scripts/check_control_plane.py
+      # GATE: G-CLI-SURFACE
+      - name: Assert pure CLI surface
+        run: python3 scripts/check_cli_surface.py
 
-      # G7 第三条入口：CI 与 CLI/UI 共用同一 digest 定义；只锁产物身份，不锁进程生命周期
+      # G7 第三条入口：CI 与 CLI 共用同一 digest 定义；只锁产物身份，不锁进程生命周期
       # GATE: G-IDENTITY
       # GATE: G-CI-IDENTITY
       - name: Assert CI entry identity (G7)
         run: python3 scripts/check_ci_identity.py
+
+      # 文档防漂移
+      # GATE: G-DOCS
+      - name: Assert docs are current
+        run: python3 scripts/check_docs.py
 
       # 元门禁：入口标记 ↔ 注册表 ↔ 回归测试 ↔ 文档锚点四方一致
       # GATE: G-META

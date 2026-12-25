@@ -76,16 +76,6 @@ impl Registry {
         v
     }
 
-    /// 供 `/api/extensions` 展示：只给目标名与适配器，不回显 command/args（A13 / A21）。
-    pub fn public_json(&self) -> String {
-        let items: Vec<String> = self.names().iter().map(|n| {
-            let adapter = self.resolve(n).map(|s| s.adapter).unwrap_or_default();
-            format!("{{\"name\":{},\"adapter\":{},\"contract_version\":{},\"healthy\":true}}",
-                crate::util::json_str(n), crate::util::json_str(&adapter),
-                crate::util::json_str(CONTRACT_VERSION))
-        }).collect();
-        format!("[{}]", items.join(","))
-    }
 }
 
 fn valid_name(n: &str) -> bool {
@@ -227,7 +217,7 @@ impl Publisher for CommandPublisher {
         let mut child = cmd.spawn().map_err(|e| format!(
             "远程适配器 {:?} 启动失败（{}）: {}", spec.command, env_key, e))?;
 
-        // 契约四段之"执行带超时"：不让外部命令无限期挂住控制面请求。
+        // 契约四段之"执行带超时"：不让外部命令无限期挂住发布命令。
         let start = Instant::now();
         let limit = Duration::from_secs(PUBLISH_TIMEOUT_SECS);
         loop {

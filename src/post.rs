@@ -91,7 +91,7 @@ pub fn markdown_to_html(md: &str) -> String {
 }
 
 /// 文件名 -> slug：`2026-12-22-hello.md` => `hello`，再统一 ASCII 规范化。
-/// 公开给控制面写路径：id 就是文件名派生的 slug，二者必须同源（A14 展示值等于事实）。
+/// 公开给内容写路径：id 就是文件名派生的 slug，二者必须同源（A14 展示值等于事实）。
 pub fn slug_from_path(path: &Path) -> String {
     let stem = path
         .file_stem()

@@ -11,8 +11,50 @@
 
 ## [Unreleased]
 
-下一阶段 `v0.6.0` 对应 M3 余下扩展点与发布编排，见 `docs/PROJECT_PLAN.md` §7.2。
-`v0.5.0` 已完成 E7 发布目标契约并发布附注 tag；本小节暂无待发布变更。
+下一阶段 `v0.7.0`（P1-A）对应 CLI 创作与发布闭环完善（资源管理、配置/发布预检增强、Emacs 进阶适配），
+见 `docs/ITERATION_PLAN.md`；本小节暂无待发布变更。
+
+## [0.6.0] - 2026-12-25
+
+**纯 CLI 收口 + Docker 零安装 + Emacs 适配**（A23）。**默认输入产物 digest 与 v0.1.0 逐字节一致**——
+`dist` 上线态 16 文件 / 106 链接 / `d06d4ef2…` 未变。
+
+### Removed
+
+- 删除控制面：`src/api.rs`（`api` 长驻服务、`/api/*` 路由、任务队列与轮询日志）、`control/` 网页 UI、
+  `ui-overrides.json` 覆盖层、`scripts/check_control_plane.py` 与 `scripts/probe_write_path.py`。
+- 产品入口只保留 `markblog` 控制台命令；无 API 端口、无网页、无按钮/菜单。
+
+### Added
+
+- 新 CLI 命令：`init [dir]`（编译期内嵌 templates/static/i18n/themes + 示例文章，空目录初始化）、
+  `list/show/edit/delete/validate`、`config list/get/set`（schema 校验 + `--dry-run` diff + 行级原子写 `blog.toml`）、
+  `publish [--target] [--base-url] [--dry-run] [--json]`（E7 注册表/`Publisher` 接缝保留，dry-run 变更摘要 +
+  预检缺失环境变量名）、`doctor [--json]`、`--version`。
+- Docker 零安装环境：多阶段 `Dockerfile`（dev/builder/runtime，runtime 非 root 仅二进制）、`compose.yaml`
+  （`cli` / `serve` / `test`，一次性 `run --rm`，具名缓存卷 `cargo-registry`/`cargo-git`/`cargo-target`）、
+  `scripts/markblog.sh`（只透传 `MARKBLOG_*`）、`scripts/env.sh`（`test/ci/status/clean/purge/build`）、
+  `scripts/env_smoke.sh`、`scripts/onboarding_measure.sh`。
+- 发布工作流 `.github/workflows/release.yml`：tag `v*` 产出三平台二进制 + SHA256 + GitHub Release，并推送 GHCR 镜像。
+- 主题 `themes/paper/`、示例站 `examples/demo/`、`scripts/demo.sh`。
+- Emacs 单文件零外部包集成 `editors/emacs/markblog.el`（`markblog-mode`/frontmatter 高亮、new/list/build/verify/
+  preview/publish/config/validate/doctor/menu），ERT 测试 `editors/emacs/test/markblog-test.el`（7/7，`emacs -Q`）。
+- 用户文档 `docs/user/{INSTALL,QUICKSTART,CONTENT,CONFIG,DEPLOY,DOCKER,EMACS}.md` 与 `docs/README.md`。
+
+### Changed
+
+- 配置层级收敛为 `default → blog.toml → CLI 参数`；`Config::load` 不再读取覆盖层。
+- 门禁改为 8 道：`G-TEST` / `G-BUILD` / `G-VERIFY` / `G-IDENTITY` / `G-CLI-SURFACE` / `G-CI-IDENTITY` /
+  `G-DOCS` / `G-META`；`G-CONTROL-ISOLATION` 替换为 `G-CLI-SURFACE`（`scripts/check_cli_surface.py`），
+  新增 `G-DOCS`（`scripts/check_docs.py`），A16 四方一致保持。
+- 退出码约定：0 成功；1 适配器/运行时失败；2 输入/配置校验错误；3 前置条件/verify/契约冲突；4 未注册目标。
+
+### 验收
+
+`cargo test` **29/29**（15 单测 + 14 CLI）、`scripts/ci.sh` **8 步全绿**、零警告、`scripts/test_emacs.sh` 7/7；
+默认 digest 仍 `d06d4ef2…`。Docker 生命周期冒烟（`scripts/env_smoke.sh`）与上手度量（`scripts/onboarding_measure.sh`）
+需在安装 Docker Engine + Compose v2 的宿主机执行（本开发环境无 docker 命令）。
+
 
 ## [0.5.0] - 2026-12-23
 

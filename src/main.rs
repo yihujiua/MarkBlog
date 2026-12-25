@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-mod api;
 mod build;
 mod config;
 mod content;
@@ -9,6 +8,7 @@ mod ext;
 mod i18n;
 mod post;
 mod publish;
+mod scaffold;
 mod serve;
 mod target;
 mod template;
@@ -18,29 +18,36 @@ mod verify;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() {
     println!(
-        "markblog — Rust + Markdown 博客引擎\n\n\
+        "markblog {VERSION} — Rust + Markdown 静态博客引擎（纯 CLI）\n\n\
          用法:\n\
-         \x20 markblog new <slug>       新建一篇文章 (posts/YYYY-MM-DD-<slug>.md)\n\
-         \x20 markblog build           构建站点到 dist/（默认启用增量构建）\n\
-         \x20   --drafts              构建时包含草稿\n\
-         \x20   --base-url <url>      覆盖 RSS/sitemap/robots 的站点地址\n\
-         \x20   --out-dir <name>      产物目录名（默认 dist）\n\
-         \x20   --no-incremental      强制全量重建\n\
-         \x20   --json                单行 JSON 报告，供 CI 读取\n\
-         \x20 markblog serve         本地预览（默认 8080，产物写 preview/）\n\
-         \x20   --port <n>            指定端口\n\
-         \x20 markblog api           控制面后端 API（默认 127.0.0.1:8090）\n\
-         \x20   --port <n>            指定端口（0 = 由系统分配）\n\
-         \x20   --bind <addr>         绑定地址；非 loopback 需 MARKBLOG_TOKEN\n\
-         \x20 markblog verify        校验产物，默认严格模式并输出单行 JSON\n\
-         \x20   --base-url <url>     期望的部署地址\n\
-         \x20   --dir <name>         要校验的产物目录（默认 dist）\n\
-         \x20   --no-strict          允许本地地址（仅预览态自检）\n\
-         \x20 markblog clean         删除产物、暂存目录与增量缓存\n\
-         \x20 markblog help          显示本帮助\n"
+         \x20 markblog init [dir]                    初始化站点（空目录；内嵌默认模板/主题/i18n）\n\
+         \x20 markblog new <slug> [--draft]          新建文章 posts/YYYY-MM-DD-<slug>.md（默认 draft）\n\
+         \x20 markblog list [--json]                 列出文章（含草稿）\n\
+         \x20 markblog show <id> [--json]            查看文章元数据与正文\n\
+         \x20 markblog edit <id>                     用 $EDITOR/$VISUAL 打开文章\n\
+         \x20 markblog delete <id> --yes             删除文章（必须显式 --yes）\n\
+         \x20 markblog validate <file> [--json]      只校验 frontmatter/内容，不构建\n\
+         \x20 markblog config list [--json]          列出配置生效值、类型与来源层\n\
+         \x20 markblog config get <key>              读取单个配置生效值\n\
+         \x20 markblog config set <key> <value> [--dry-run]\n\
+         \x20                                        校验后原子写 blog.toml（--dry-run 只打印 diff）\n\
+         \x20 markblog build [--base-url URL] [--drafts] [--out-dir NAME] [--no-incremental] [--json]\n\
+         \x20                                        构建站点到 dist/（默认增量）\n\
+         \x20 markblog verify [--base-url URL] [--dir NAME] [--no-strict]\n\
+         \x20                                        校验产物，默认严格模式，输出单行 JSON\n\
+         \x20 markblog serve [--port N]              本地预览（默认 8080，产物写 preview/）\n\
+         \x20 markblog publish [--target NAME] [--base-url URL] [--dry-run] [--json]\n\
+         \x20                                        严格 verify 后发布；--dry-run 只出摘要不调用适配器\n\
+         \x20 markblog doctor [--json]               版本/配置/主题/i18n/发布目标就绪诊断\n\
+         \x20 markblog clean                         清理产物、暂存目录与增量缓存\n\
+         \x20 markblog --version                     显示版本\n\
+         \x20 markblog help                          显示本帮助\n"
     );
 }
 
@@ -52,6 +59,30 @@ fn has(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
 
+
+/// 参数白名单校验：未知 flag 直接视为输入错误（退出码 2），避免拼错参数时静默执行。
+fn check_flags(args: &[String], value_flags: &[&str], bool_flags: &[&str]) -> Result<(), CliErr> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a.starts_with("--") {
+            if bool_flags.contains(&a) {
+                i += 1;
+            } else if value_flags.contains(&a) {
+                if i + 1 >= args.len() {
+                    return Err(CliErr::new(2, format!("参数 {} 需要一个值", a)));
+                }
+                i += 2;
+            } else {
+                return Err(CliErr::new(2, format!("未知参数: {}（试试 markblog help）", a)));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    Ok(())
+}
+
 fn out_dir(root: &Path, args: &[String]) -> Result<PathBuf, String> {
     let name = arg_value(args, "--out-dir").unwrap_or_else(|| "dist".into());
     if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
@@ -60,43 +91,304 @@ fn out_dir(root: &Path, args: &[String]) -> Result<PathBuf, String> {
     Ok(root.join(name))
 }
 
-fn cmd_new(root: &Path, slug: &str) -> Result<(), String> {
-    if slug.trim().is_empty() {
-        return Err("slug 不能为空".into());
-    }
-    // 文件名与文章页、标签页共用同一套 ASCII 规范化，避免"新建时合法、构建时变样"。
-    // 但标题是内容，保留用户原文（仅剔除会破坏 TOML 的字符）。
-    let safe = util::ascii_slug(slug);
-    let display_title: String = slug
-        .trim()
-        .chars()
-        .filter(|c| !matches!(c, '"' | '\\' | '\n' | '\r'))
-        .collect();
-    let display_title = if display_title.is_empty() { safe.clone() } else { display_title };
-    let dir = root.join("posts");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let date = util::today(config::Config::load(root)?.offset_minutes());
-    let path = dir.join(format!("{}-{}.md", date, safe));
-    if path.exists() {
-        return Err(format!("文件已存在: {}", path.display()));
-    }
-    let body = format!(
-        "+++\ntitle = \"{}\"\ndate = \"{}\"\ndescription = \"一句话摘要\"\ntags = [\"rust\"]\ndraft = true\n+++\n\n# {}\n\n在这里用 Markdown 写正文。\n\n- 支持表格、脚注、任务列表\n- 代码块带高亮钩子（可自行接 highlight.js）\n\n```rust\nfn main() {{\n    println!(\"hello, markblog\");\n}}\n```\n",
-        display_title, date, display_title
-    );
-    fs::write(&path, body).map_err(|e| e.to_string())?;
-    println!("已创建: {}", path.display());
-    println!("把 draft 改成 false（或删掉该行）即可发布。");
-    Ok(())
+struct CliErr {
+    code: i32,
+    msg: String,
 }
 
-fn run() -> Result<(), String> {
+impl CliErr {
+    fn new(code: i32, msg: impl Into<String>) -> Self {
+        Self { code, msg: msg.into() }
+    }
+    fn plain(msg: impl Into<String>) -> Self {
+        Self::new(1, msg)
+    }
+}
+
+impl From<String> for CliErr {
+    fn from(s: String) -> Self { Self::plain(s) }
+}
+
+fn status_to_exit(status: u16) -> i32 {
+    match status {
+        400 => 2,
+        409 => 3,
+        501 => 4,
+        _ => 1,
+    }
+}
+
+fn json_field(text: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\":\"", key);
+    let s = text.find(&pat)? + pat.len();
+    let mut out = String::new();
+    let mut chars = text[s..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'), 't' => out.push('\t'), 'r' => out.push('\r'),
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+fn json_num(text: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\":", key);
+    let s = text.find(&pat)? + pat.len();
+    let rest = &text[s..];
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '-').unwrap_or(rest.len());
+    if end == 0 { None } else { Some(rest[..end].to_string()) }
+}
+
+fn json_bool(text: &str, key: &str) -> Option<bool> {
+    let pat = format!("\"{}\":", key);
+    let s = text.find(&pat)? + pat.len();
+    let rest = &text[s..];
+    if rest.starts_with("true") { Some(true) }
+    else if rest.starts_with("false") { Some(false) }
+    else { None }
+}
+
+/// 列出单层目录名（主题、i18n 等诊断用）。
+fn dir_names(root: &Path, sub: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(rd) = fs::read_dir(root.join(sub)) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                v.push(e.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+fn file_stems(root: &Path, sub: &str, ext: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(rd) = fs::read_dir(root.join(sub)) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some(ext) {
+                if let Some(s) = p.file_stem().and_then(|s| s.to_str()) {
+                    v.push(s.to_string());
+                }
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+fn json_str_array(v: &[String]) -> String {
+    format!("[{}]", v.iter().map(|s| util::json_str(s)).collect::<Vec<_>>().join(","))
+}
+
+fn doctor_json(root: &Path) -> Result<String, String> {
+    let cfg = config::Config::load(root)?;
+    let config_json = config::list_json(root)?;
+    let posts = post::load_posts(root, true).map(|p| p.len()).unwrap_or(0);
+    let themes = dir_names(root, "themes");
+    let i18n = file_stems(root, "i18n", "toml");
+    let extensions: Vec<String> = ext::Extensions::builtin().registry().iter().map(|(point, id, ver)| format!(
+        "{{\"point\":{},\"id\":{},\"contract_version\":{},\"healthy\":true}}",
+        util::json_str(point), util::json_str(id), util::json_str(ver)
+    )).collect();
+    let targets = publish::targets_info(root)?;
+    let target_json: Vec<String> = targets.iter().map(|t| format!(
+        "{{\"name\":{},\"adapter\":{},\"required_env\":{},\"ready\":{}}}",
+        util::json_str(&t.name), util::json_str(&t.adapter),
+        json_str_array(&t.required_env), t.ready
+    )).collect();
+    let effective: Vec<String> = config::CONFIG_SCHEMA.iter()
+        .filter_map(|f| cfg.value(f.key).map(|v| format!("{}:{}", util::json_str(f.key), util::json_str(&v))))
+        .collect();
+    Ok(format!(
+        "{{\"version\":{},\"contract_version\":{},\"posts\":{},\"themes\":{},\"i18n\":{},\"config\":{},\"effective\":{{{}}},\"extensions\":[{}],\"targets\":[{}]}}",
+        util::json_str(VERSION), util::json_str(ext::CONTRACT_VERSION), posts,
+        json_str_array(&themes), json_str_array(&i18n), config_json,
+        effective.join(","), extensions.join(","), target_json.join(",")
+    ))
+}
+
+fn doctor_human(root: &Path) -> Result<String, String> {
+    let cfg = config::Config::load(root)?;
+    let mut out = format!("markblog {}\n", VERSION);
+    out.push_str(&format!("posts: {}\n", post::load_posts(root, true).map(|p| p.len()).unwrap_or(0)));
+    out.push_str(&format!("themes: {}\n", dir_names(root, "themes").join(", ")));
+    out.push_str(&format!("i18n: {}\n", file_stems(root, "i18n", "toml").join(", ")));
+    out.push_str("config:\n");
+    for f in config::CONFIG_SCHEMA {
+        let v = cfg.value(f.key).unwrap_or_default();
+        out.push_str(&format!("  {:<12} = {} ({})\n", f.key, v, f.ty));
+    }
+    let targets = publish::targets_info(root)?;
+    out.push_str("extensions:\n");
+    for (point, id, ver) in ext::Extensions::builtin().registry() {
+        out.push_str(&format!("  {} {} (contract_version {})\n", point, id, ver));
+    }
+    out.push_str("publish targets:\n");
+    for t in &targets {
+        let env = if t.required_env.is_empty() { "-".to_string() } else { t.required_env.join(",") };
+        out.push_str(&format!("  {:<16} {:<12} required_env={} ready={}\n",
+            t.name, t.adapter, env, t.ready));
+    }
+    Ok(out)
+}
+
+fn human_publish(json: &str) -> String {
+    let dry = json_bool(json, "dry_run").unwrap_or(false);
+    let mut out = String::new();
+    out.push_str(if dry { "发布预演（未调用适配器）\n" } else { "发布完成\n" });
+    for key in ["target", "adapter", "contract_version", "base_url", "digest", "dir", "exec"] {
+        if let Some(v) = json_field(json, key) {
+            out.push_str(&format!("{}: {}\n", key, v));
+        }
+    }
+    for key in ["files", "links", "added", "changed", "removed"] {
+        if let Some(v) = json_num(json, key) {
+            out.push_str(&format!("{}: {}\n", key, v));
+        }
+    }
+    if let Some(samples_start) = json.find("\"diff_samples\":[") {
+        let rest = &json[samples_start + "\"diff_samples\":[".len()..];
+        if let Some(end) = rest.find(']') {
+            let inner = &rest[..end];
+            if !inner.trim().is_empty() {
+                out.push_str(&format!("diff_samples: {}\n", inner.replace('"', "")));
+            }
+        }
+    }
+    out
+}
+
+fn run() -> Result<(), CliErr> {
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("help");
-    let root: PathBuf = env::current_dir().map_err(|e| e.to_string())?;
+    let root: PathBuf = env::current_dir().map_err(|e| CliErr::plain(e.to_string()))?;
 
     match cmd {
+        "help" | "-h" | "--help" => usage(),
+        "--version" | "-V" | "version" => println!("markblog {}", VERSION),
+        "init" => {
+            let target = args.get(1).cloned().unwrap_or_else(|| ".".into());
+            let dir = if Path::new(&target).is_absolute() { PathBuf::from(&target) } else { root.join(&target) };
+            let done = scaffold::init(&dir).map_err(|e| CliErr::new(2, e))?;
+            println!("已初始化站点: {}", done.display());
+            println!("下一步:");
+            println!("  markblog new my-first-post");
+            println!("  markblog build --base-url https://your.domain");
+            println!("  markblog verify --base-url https://your.domain");
+            println!("  markblog serve");
+            println!("（Docker 环境可用: scripts/markblog.sh <命令> 或 docker compose run --rm cli <命令>）");
+        }
+        "new" => {
+            check_flags(&args[1..], &[], &["--draft"])?;
+            let slug = args.get(1).ok_or_else(|| CliErr::new(2, "用法: markblog new <slug> [--draft]"))?;
+            if slug.starts_with("--") {
+                return Err(CliErr::new(2, "用法: markblog new <slug> [--draft]"));
+            }
+            let path = content::create(&root, slug, true).map_err(|e| CliErr::new(1, e))?;
+            println!("已创建: {}", path.display());
+            println!("把 draft 改成 false（或删掉该行）即可发布。");
+        }
+        "list" => {
+            check_flags(&args[1..], &[], &["--json"])?;
+            let text = content::list_human(&root)?;
+            if has(&args, "--json") {
+                println!("{}", content::list_json(&root)?);
+            } else {
+                print!("{}", text);
+            }
+        }
+        "show" => {
+            check_flags(&args[1..], &[], &["--json"])?;
+            let id = args.get(1).ok_or_else(|| CliErr::new(2, "用法: markblog show <id> [--json]"))?;
+            if has(&args, "--json") {
+                println!("{}", content::show_json(&root, id).map_err(|e| CliErr::new(1, e))?);
+            } else {
+                println!("{}", content::show_human(&root, id).map_err(|e| CliErr::new(1, e))?);
+            }
+        }
+        "edit" => {
+            check_flags(&args[1..], &[], &[])?;
+            let id = args.get(1).ok_or_else(|| CliErr::new(2, "用法: markblog edit <id>"))?;
+            let path = post::find_path(&root, id)
+                .ok_or_else(|| CliErr::new(1, format!("文章不存在: {}", id)))?;
+            let editor = env::var("VISUAL").ok().filter(|s| !s.trim().is_empty())
+                .or_else(|| env::var("EDITOR").ok().filter(|s| !s.trim().is_empty()))
+                .ok_or_else(|| CliErr::new(2, "未设置 $EDITOR/$VISUAL：请设置编辑器，或直接打开文件编辑"))?;
+            let mut parts = editor.split_whitespace();
+            let bin = parts.next().ok_or_else(|| CliErr::new(2, "$EDITOR 为空"))?;
+            let status = Command::new(bin).args(parts).arg(&path).status()
+                .map_err(|e| CliErr::new(1, format!("启动编辑器 {:?} 失败: {}", editor, e)))?;
+            if !status.success() {
+                return Err(CliErr::new(1, format!("编辑器退出码非 0: {:?}", status.code())));
+            }
+        }
+        "delete" => {
+            check_flags(&args[1..], &[], &["--yes"])?;
+            let id = args.get(1).ok_or_else(|| CliErr::new(2, "用法: markblog delete <id> --yes"))?;
+            if !has(&args, "--yes") {
+                return Err(CliErr::new(2, "删除文章必须显式加 --yes 确认（不可恢复）"));
+            }
+            content::remove(&root, id).map_err(|e| CliErr::new(1, e))?;
+            println!("已删除: {}", id);
+        }
+        "validate" => {
+            check_flags(&args[1..], &[], &["--json"])?;
+            let file = args.get(1).ok_or_else(|| CliErr::new(2, "用法: markblog validate <file> [--json]"))?;
+            let path = if Path::new(file).is_absolute() { PathBuf::from(file) } else { root.join(file) };
+            match content::validate_file(&path) {
+                Ok(()) => {
+                    if has(&args, "--json") {
+                        println!("{{\"ok\":true,\"file\":{}}}", util::json_str(&path.display().to_string()));
+                    } else {
+                        println!("校验通过: {}", path.display());
+                    }
+                }
+                Err(e) => {
+                    if has(&args, "--json") {
+                        println!("{{\"ok\":false,\"file\":{},\"error\":{}}}",
+                            util::json_str(&path.display().to_string()), util::json_str(&e));
+                    }
+                    return Err(CliErr::new(2, e));
+                }
+            }
+        }
+        "config" => {
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("list");
+            match sub {
+                "list" => {
+                    check_flags(&args[2..], &[], &["--json"])?;
+                    if has(&args, "--json") {
+                        println!("{}", config::list_json(&root)?);
+                    } else {
+                        print!("{}", config::list_human(&root)?);
+                    }
+                }
+                "get" => {
+                    check_flags(&args[2..], &[], &[])?;
+                    let key = args.get(2).ok_or_else(|| CliErr::new(2, "用法: markblog config get <key>"))?;
+                    println!("{}", config::get_value(&root, key).map_err(|e| CliErr::new(2, e))?);
+                }
+                "set" => {
+                    check_flags(&args[2..], &[], &["--dry-run"])?;
+                    let key = args.get(2).ok_or_else(|| CliErr::new(2, "用法: markblog config set <key> <value> [--dry-run]"))?;
+                    let value = args.get(3).ok_or_else(|| CliErr::new(2, "用法: markblog config set <key> <value> [--dry-run]"))?;
+                    let dry = has(&args, "--dry-run");
+                    let msg = config::set_value(&root, key, value, dry).map_err(|e| CliErr::new(2, e))?;
+                    if dry { println!("预演: {}", msg); } else { println!("已更新: {}", msg); }
+                }
+                other => return Err(CliErr::new(2, format!("未知 config 子命令: {}（可用 list|get|set）", other))),
+            }
+        }
         "build" => {
+            check_flags(&args[1..], &["--base-url", "--out-dir"], &["--drafts", "--no-incremental", "--json"])?;
             let base = arg_value(&args, "--base-url");
             let out = out_dir(&root, &args)?;
             let r = build::build(&root, build::BuildOptions {
@@ -122,6 +414,7 @@ fn run() -> Result<(), String> {
             }
         }
         "verify" => {
+            check_flags(&args[1..], &["--base-url", "--dir"], &["--no-strict"])?;
             let base = arg_value(&args, "--base-url");
             let dir = build::dist_dir(&root);
             let dir = if let Some(name) = arg_value(&args, "--dir") {
@@ -133,36 +426,54 @@ fn run() -> Result<(), String> {
             let r = verify::check(&dir, cfg.base(), strict)?;
             println!("{}", r.to_json());
             if !r.ok() {
-                return Err(format!("校验未通过: {} 个问题", r.issues.len()));
+                return Err(CliErr::new(3, format!("校验未通过: {} 个问题", r.issues.len())));
             }
         }
         "serve" => {
+            check_flags(&args[1..], &["--port"], &[])?;
             let port: u16 = arg_value(&args, "--port")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(8080);
             serve::serve(&root, port)?;
         }
-        "api" => {
-            let port: u16 = arg_value(&args, "--port")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(8090);
-            let bind = arg_value(&args, "--bind").unwrap_or_else(|| "127.0.0.1".into());
-            api::serve_api(&root, port, &bind)?;
+        "publish" => {
+            check_flags(&args[1..], &["--target", "--base-url"], &["--dry-run", "--json"])?;
+            let target = arg_value(&args, "--target").unwrap_or_else(|| "dist".into());
+            let base = arg_value(&args, "--base-url");
+            let dry = has(&args, "--dry-run");
+            match publish::publish(&root, publish::PublishOptions {
+                target: &target,
+                base_url: base.as_deref(),
+                dry_run: dry,
+            }) {
+                Ok(json) => {
+                    if has(&args, "--json") {
+                        println!("{}", json);
+                    } else {
+                        print!("{}", human_publish(&json));
+                    }
+                }
+                Err((status, msg)) => return Err(CliErr::new(status_to_exit(status), msg)),
+            }
         }
-        "new" => {
-            let slug = args.get(1).ok_or("用法: markblog new <slug>")?;
-            cmd_new(&root, slug)?;
+        "doctor" => {
+            check_flags(&args[1..], &[], &["--json"])?;
+            if has(&args, "--json") {
+                println!("{}", doctor_json(&root)?);
+            } else {
+                print!("{}", doctor_human(&root)?);
+            }
         }
         "clean" => build::clean(&root)?,
-        "help" | "-h" | "--help" => usage(),
-        other => return Err(format!("未知命令: {}（试试 markblog help）", other)),
+        other => return Err(CliErr::new(2, format!("未知命令: {}（试试 markblog help）", other))),
     }
     Ok(())
 }
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("错误: {}", e);
-        std::process::exit(1);
+        eprintln!("错误: {}", e.msg);
+        std::process::exit(e.code);
     }
 }
+

@@ -1,0 +1,46 @@
+# markblog Docker CLI 环境（唯一事实来源）
+# 全部命令为控制台命令；容器一次性使用（run --rm），缓存只在具名卷里。
+services:
+  cli:
+    image: ${MARKBLOG_IMAGE:-markblog:local}
+    build:
+      context: .
+      target: runtime
+    working_dir: /workspace
+    volumes:
+      - "${MARKBLOG_WORKSPACE:-.}:/workspace"
+    entrypoint: ["markblog"]
+
+  serve:
+    image: ${MARKBLOG_IMAGE:-markblog:local}
+    build:
+      context: .
+      target: runtime
+    working_dir: /workspace
+    command: ["serve", "--port", "8080"]
+    volumes:
+      - "${MARKBLOG_WORKSPACE:-.}:/workspace"
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+
+  test:
+    image: markblog-dev:local
+    pull_policy: build
+    build:
+      context: .
+      target: dev
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - cargo-registry:/cargo/registry
+      - cargo-git:/cargo/git
+      - cargo-target:/workspace/target
+    environment:
+      CARGO_HOME: /cargo
+      CARGO_TARGET_DIR: /workspace/target
+    command: ["cargo", "test"]
+
+volumes:
+  cargo-registry:
+  cargo-git:
+  cargo-target:

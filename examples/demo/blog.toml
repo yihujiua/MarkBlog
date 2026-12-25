@@ -1,0 +1,8 @@
+title = "markblog demo"
+description = "演示站：3 篇文章 + paper 主题"
+author = "markblog"
+base_url = "http://localhost:8080"
+language = "zh-CN"
+page_size = 10
+theme = "paper"
+utc_offset = "+08:00"

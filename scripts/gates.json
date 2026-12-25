@@ -6,10 +6,9 @@
     {
       "id": "G-TEST",
       "desc": "cargo test：单元 + CLI 集成测试全绿",
-      "tests": ["gate_registry_is_wired_and_unique", "cli_base_url_wins_over_ui_override_layer",
-        "api_content_crud_roundtrip", "api_content_bad_inputs_are_actionable",
-        "api_publish_501_is_only_for_unregistered_adapters", "content_write_and_publish_over_wire",
-        "api_publish_remote_target_contract", "remote_publish_adapter_over_wire"],
+      "tests": ["gate_registry_is_wired_and_unique", "scaffold_embedded_assets_match_repo",
+        "config_set_writes_and_validates", "init_scaffolds_buildable_site",
+        "list_show_delete_and_validate_cli", "config_set_changes_built_output"],
       "doc": "§8.1"
     },
     {
@@ -22,27 +21,33 @@
       "id": "G-VERIFY",
       "desc": "部署前对即将上传的目录再校验一次，产出 verify-report.json",
       "tests": ["verify_detects_manifest_mismatch", "verify_default_is_strict_on_local_artifacts",
-        "remote_publish_adapter_over_wire"],
+        "remote_publish_target_over_cli"],
       "doc": "G7"
     },
     {
       "id": "G-IDENTITY",
       "desc": "build-report 与 verify-report 的 digest 一致",
-      "tests": ["build_and_verify_share_one_digest", "content_write_and_publish_over_wire",
-        "remote_publish_adapter_over_wire"],
+      "tests": ["build_and_verify_share_one_digest", "content_and_publish_flow_cli",
+        "remote_publish_target_over_cli"],
       "doc": "6.1 保持不变的契约"
     },
     {
-      "id": "G-CONTROL-ISOLATION",
-      "desc": "控制面隔离：资产齐备、零 CDN/零 node 链、前端不硬编码 schema 字段、PREVIEW_PATH 前后端一致、产物面零控制面代码",
-      "tests": ["api_schema_field_keys_match_config_schema_exactly", "control_assets_never_enter_dist", "preview_assets_are_whitelisted_and_traversal_safe"],
-      "doc": "A15"
+      "id": "G-CLI-SURFACE",
+      "desc": "纯 CLI 表面：无 API/网页 UI/覆盖层残留，help 覆盖全部命令，无 node/CDN",
+      "tests": ["gate_registry_is_wired_and_unique", "scaffold_embedded_assets_match_repo"],
+      "doc": "A23"
     },
     {
       "id": "G-CI-IDENTITY",
-      "desc": "CI 入口第三条腿：三处 digest 一致、manifest.base_url 对齐、默认 BASE 锁定 v0.1.0 兼容 digest",
-      "tests": ["v010_digest_is_preserved", "api_server_wire_contract_and_shared_digest"],
+      "desc": "CI 入口身份链：三处 digest 一致、manifest.base_url 对齐、默认 BASE 锁定 v0.1.0 兼容 digest",
+      "tests": ["v010_digest_is_preserved", "build_and_verify_share_one_digest"],
       "doc": "G7"
+    },
+    {
+      "id": "G-DOCS",
+      "desc": "文档防漂移：必需文档齐备、README 命令面完整、无过期控制面声明、相对链接有效",
+      "tests": ["docs_entries_embed_required_docs"],
+      "doc": "§8.2"
     },
     {
       "id": "G-META",

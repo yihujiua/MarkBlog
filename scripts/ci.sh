@@ -13,26 +13,29 @@ if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
 fi
 command -v cargo >/dev/null 2>&1 || { echo "ci: cargo 不在 PATH" >&2; exit 1; }
 
+PY=python3
+command -v python3 >/dev/null 2>&1 || PY=python
+
 CARGO=(cargo)
 if command -v rustup >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep -q 'stable-x86_64-pc-windows-gnu'; then
   CARGO=(cargo +stable-x86_64-pc-windows-gnu)
 fi
 
 # GATE: G-TEST
-echo "[1/7] cargo test"
+echo "[1/8] cargo test"
 "${CARGO[@]}" test
 
 # GATE: G-BUILD
-echo "[2/7] build -> dist/"
+echo "[2/8] build -> dist/"
 "${CARGO[@]}" run --quiet -- build --base-url "$BASE" --json > build-report.json
 
 # GATE: G-VERIFY
-echo "[3/7] verify dist/"
+echo "[3/8] verify dist/"
 "${CARGO[@]}" run --quiet -- verify --base-url "$BASE" > verify-report.json
 
 # GATE: G-IDENTITY
-echo "[4/7] assert identity"
-python - <<'PY'
+echo "[4/8] assert identity"
+"$PY" - <<'PY'
 import json
 b = json.load(open('build-report.json'))
 v = json.load(open('verify-report.json'))
@@ -41,20 +44,21 @@ assert b['digest'] == v['digest'], (b['digest'], v['digest'])
 print('digest:', v['digest'], '| files:', v['files'], '| links:', v['links'])
 PY
 
-# GATE: G-CONTROL-ISOLATION
-echo "[5/7] assert control-plane isolation"
-python scripts/check_control_plane.py
+# GATE: G-CLI-SURFACE
+echo "[5/8] assert pure CLI surface (A23)"
+"$PY" scripts/check_cli_surface.py
 
-# G7 第三条入口：CI 入口自身也要与 CLI/UI 共用同一 digest 定义。
-# 门禁只断言"产物身份"，不断言"长驻预览进程如何退出"——进程生命周期与身份链必须解耦，
-# 否则一次正常清理就会制造红灯，团队会学会忽略门禁。
 # GATE: G-CI-IDENTITY
-echo "[6/7] assert CI entry identity (G7)"
-BASE="$BASE" python scripts/check_ci_identity.py
+echo "[6/8] assert CI entry identity (G7)"
+BASE="$BASE" "$PY" scripts/check_ci_identity.py
+
+# GATE: G-DOCS
+echo "[7/8] assert docs are current"
+"$PY" scripts/check_docs.py
 
 # GATE: G-META
 # 元门禁：入口标记、注册表、回归测试、文档锚点四方一致；同时断言两个入口都调用了本脚本。
-echo "[7/7] assert gate registry (G-META)"
-python scripts/check_gates.py
+echo "[8/8] assert gate registry (G-META)"
+"$PY" scripts/check_gates.py
 
 echo "CI OK"
