@@ -1,0 +1,43 @@
+# AGENTS.md
+
+markblog is a **pure-CLI Rust static site generator** (v0.6.0, 3 external crates). Read `README.md`, `docs/PROJECT_PLAN.md` (especially **A23**), and `docs/ITERATION_PLAN.md` before changing product shape. Old plan sections about `api`/web UI/`ui-overrides.json` are historical and **superseded by A23** — do not reintroduce them.
+
+## Commands
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"   # cargo is not always on non-interactive PATH
+cargo test                              # 29 tests (15 unit in src/tests.rs + 14 CLI in tests/cli.rs)
+cargo test --test cli <test_name>       # run one CLI test
+bash scripts/ci.sh                      # 8 gates, needs python3; writes ignored build/verify reports
+bash scripts/test_emacs.sh              # ERT tests, runs emacs --batch -Q (zero external packages)
+bash scripts/release.sh --tag           # after clean commit: version + CHANGELOG + ci -> annotated tag; never pushes
+bash scripts/env.sh {test|ci|status|clean|purge|build}   # Docker CLI workflow (one-shot containers)
+bash scripts/markblog.sh <args...>      # = docker compose run --rm cli <args...>; serve maps 127.0.0.1:8080
+bash scripts/env_smoke.sh               # Docker lifecycle smoke (needs Docker daemon)
+bash scripts/onboarding_measure.sh      # writes timing JSON; needs Docker
+bash scripts/demo.sh                    # builds example demo into ignored demo/; needs Docker
+```
+
+- Docker is optional for coding (host Rust works), but required for `env.sh`/`env_smoke.sh`/`onboarding_measure.sh`/`demo.sh`. In this workspace, the current session may need `newgrp docker -c '...'` until the user re-logs into the desktop.
+- Docker Hub is unreachable here. Base images `rust:1.85-bookworm` and `debian:bookworm-slim` are preloaded locally; if missing, pull from `docker.m.daocloud.io/library/<image>` then `docker tag` locally.
+- Container cache volumes are `cargo-registry`, `cargo-git`, `cargo-target`; `env.sh clean` removes images/containers only, `purge` removes volumes. `MARKBLOG_WORKSPACE` selects the mounted site dir; wrapper only forwards `MARKBLOG_*` env vars.
+
+## Hard invariants (tests/CI lock these)
+
+- Default input (`posts/` 2 published posts + repo `blog.toml` + `--base-url https://example.com`) MUST keep digest `d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2`. Do not edit root `blog.toml`, `posts/`, `templates/`, `static/`, `i18n/`, `themes/` for experiments; tests copy them into temp sandboxes.
+- Pure CLI only: no `/api/`, `control/`, `ui-overrides.json`, task queue, web UI, node/npm/CDN, tokio, DB. `scripts/check_cli_surface.py` fails on residue (`G-CLI-SURFACE`).
+- Keep 3 crates only (`pulldown-cmark`, `serde`, `toml`). Preview `serve` writes `preview/` (drafts, local URL) and never touches `dist/`; never publish `preview/`.
+- Exit codes: `0` ok, `1` runtime/adapter, `2` input/config error, `3` precondition/verify/contract, `4` unregistered publish target. Every `main.rs` command with flags calls `check_flags(...)`; add new flags to both parsing and whitelist.
+- Adding/renaming a gate needs **A16 four-way sync**: `# GATE: <id>` in BOTH `scripts/ci.sh` and `.github/workflows/ci.yml`, entry in `scripts/gates.json` (test fn names must exist in `src/tests.rs` or `tests/cli.rs`; doc anchor must appear in `docs/PROJECT_PLAN.md`), `ci.sh` `[x/N]` numbering consistent, and `scripts/check_gates.py` passing. `src/tests.rs` embeds CI scripts/docs with `include_str!`.
+- Docs gate (`scripts/check_docs.py`): required docs must exist; README must document every CLI command in `usage()`; README + `docs/user/*.md` must not contain stale control-plane terms (`8090`, `ui-overrides.json`, `markblog api`, etc.); relative links must resolve. Any new CLI command needs README/user-doc updates and `docs_entries_embed_required_docs` in `src/tests.rs`.
+- `init` scaffold is compile-time embedded in `src/scaffold.rs`; `scaffold_embedded_assets_match_repo` checks every file under `templates/`, `static/`, `i18n/`, `themes/compact`, `themes/paper` is embedded and byte-identical. Add new theme/template files to `FILES`.
+- Config layers are only `default → blog.toml → CLI --base-url`. `config set` does line-preserving atomic update of `blog.toml` (keeps comments), validates via schema/`Config::validate`, and must leave file unchanged on error. Content/config writes use staging → backup → rename → rollback.
+- Publish order: registry discovery → target resolution → base_url effective value (`--base-url` > manifest > blog.toml) → strict verify → dry-run/adapter. Never call an adapter before verify passes. Credentials only via env `MARKBLOG_PUBLISH_<TARGET>_TOKEN`; preflight returns only missing variable names, never values. `publish-targets.toml` is gitignored.
+- Emacs integration is one file, Emacs 28+, built-ins only (`editors/emacs/markblog.el`); tests in `editors/emacs/test/markblog-test.el` run under `emacs -Q`. No MELPA/external packages.
+
+## Layout notes
+
+- `src/main.rs` CLI dispatch + `usage()` (source of truth for command surface); `src/config.rs` schema & config command helpers; `src/content.rs` post file ops; `src/publish.rs`/`target.rs` publish + E7 registry; `src/scaffold.rs` init embedding; `src/build.rs`/`verify.rs`/`util.rs` build kernel & SHA-256/digest; `src/tests.rs` unit + meta/gate tests; `tests/cli.rs` real-binary sandbox tests.
+- Runtime artifacts are gitignored: `dist*/`, `preview*/`, `demo/`, `publish*/`, `.markblog-cache-*.json`, `build-report.json`, `verify-report.json`; never commit them or hand-edit generated output.
+- Releases: commit style `<type>: <imperative>`; `Cargo.toml` version is the single source of truth, `CHANGELOG.md` must have matching `## [x.y.z]` section, tag is annotated `v<version>`. `v0.6.0` tag already exists; bump version before next tag. Release script does not commit, push, or deploy.
+- P0 (`v0.6.0`, pure CLI + Docker + Emacs base) is done. Remaining P1 items are tracked in `docs/ITERATION_PLAN.md` (e.g. `assets` CLI management, publish recipe scripts/examples, further preflight polish).
