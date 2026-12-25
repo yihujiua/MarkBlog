@@ -13,6 +13,10 @@
 
 ### Added
 
+- 双语文章支持：`posts/*-zh.md` 与 `posts/*-en.md` 自动配对，文章页右上角显示 `中文 / English` 手动切换；
+  默认语言跟随 `blog.toml` 的 `language`（默认 `zh-CN` → 中文），默认只把对应语言版本纳入首页、归档、
+  标签云、搜索索引与 RSS，另一语言详情页保留并可通过切换访问（sitemap 仍含两种语言 URL）；
+  新增回归 `bilingual_posts_have_switch_and_default_chinese`。
 - 大规模站点配置项（默认保持旧输出，fixture digest `d06d4ef2…` 不变；`init` 生成新站点默认启用推荐值）：
   - `tag_page_size`（默认 `0`，推荐 `10`）：标签云按文章数倒序，标签页分页（`/tags/<tag>.html` 为第 1 页，
     后续 `/tags/<tag>/page/N.html`，窗口式分页导航）；

@@ -33,3 +33,16 @@ body.paper {
 .paper img { max-width: 100%; height: auto; }
 .paper footer { padding: 20px 22px 40px; border-top: 1px solid var(--paper-rule); }
 .paper .search-results { background: #fffdf8; border: 1px solid var(--paper-rule); padding: 8px; }
+
+/* 双语文章右上角语言切换 */
+.paper .post-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.paper .post-head .post-title { flex: 1; min-width: 0; }
+.paper .lang-switch { flex-shrink: 0; font-size: 13px; color: var(--paper-muted); padding-top: 6px; white-space: nowrap; }
+.paper .lang-switch a { color: var(--paper-accent); text-decoration: none; }
+.paper .lang-switch a:hover { text-decoration: underline; }
+.paper .lang-switch .lang-current { color: var(--paper-ink); font-weight: 600; }
+.paper .lang-switch .lang-sep { margin: 0 5px; color: var(--paper-muted); }
+@media (max-width: 600px) {
+  .paper .post-head { flex-direction: column; gap: 2px; }
+  .paper .lang-switch { padding-top: 0; }
+}

@@ -829,3 +829,76 @@ fn scaled_site_paginates_tags_archives_and_compacts_search() {
     }
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// 双语文章：*-zh / *-en 自动配对，文章右上角提供切换；默认只展示站点默认语言（中文）版本。
+#[test]
+fn bilingual_posts_have_switch_and_default_chinese() {
+    let p = setup("bilingual");
+    // 使用当前仓库模板（fixture 的模板是 v0.1.0 快照，用于锁定旧 digest）
+    let repo = project_root();
+    for d in ["templates", "static", "i18n"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    fs::write(p.join("posts/2026-12-24-lang-demo-zh.md"), r#"+++
+title = "中文标题"
+date = "2026-12-24"
+description = "中文摘要"
+tags = ["双语", "git"]
+draft = false
++++
+
+# 中文正文
+
+这是中文版本。
+"#).unwrap();
+    fs::write(p.join("posts/2026-12-24-lang-demo-en.md"), r#"+++
+title = "English Title"
+date = "2026-12-24"
+description = "English summary"
+tags = ["bilingual", "security"]
+draft = false
++++
+
+# English body
+
+This is the English version.
+"#).unwrap();
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    let zh = fs::read_to_string(p.join("dist/posts/lang-demo-zh.html")).unwrap();
+    let en = fs::read_to_string(p.join("dist/posts/lang-demo-en.html")).unwrap();
+    assert!(zh.contains("href=\"/blog/posts/lang-demo-en.html\"") && zh.contains("English"), "中文页应有切换链接: {}", zh);
+    assert!(zh.contains("lang-current") && zh.contains("中文"), "中文页当前语言应为中文: {}", zh);
+    assert!(en.contains("href=\"/blog/posts/lang-demo-zh.html\"") && en.contains("中文"), "英文页应有切换链接: {}", en);
+    assert!(en.contains("lang-current") && en.contains("English"), "英文页当前语言应为英文: {}", en);
+
+    // 默认中文：首页/归档/搜索/RSS 只展示中文版本；英文详情页仍可访问
+    let index = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(index.contains("中文标题") && !index.contains("English Title"), "首页默认应只展示中文: {}", index);
+    let arch = fs::read_to_string(p.join("dist/archive/index.html")).unwrap();
+    assert!(arch.contains("中文标题") && !arch.contains("English Title"));
+    let search = fs::read_to_string(p.join("dist/search-index.json")).unwrap();
+    assert!(search.contains("中文标题") && !search.contains("English Title"));
+    let rss = fs::read_to_string(p.join("dist/rss.xml")).unwrap();
+    assert!(rss.contains("中文标题") && !rss.contains("English Title"));
+    let tags = fs::read_to_string(p.join("dist/tags/index.html")).unwrap();
+    assert!(!tags.contains("#bilingual") && !tags.contains("#security"), "仅英文文章使用的标签不进标签云: {}", tags);
+    assert!(p.join("dist/tags/bilingual.html").is_file(), "英文页的标签链接仍需有对应页面");
+    let sm = fs::read_to_string(p.join("dist/sitemap.xml")).unwrap();
+    assert!(sm.contains("/posts/lang-demo-zh.html") && sm.contains("/posts/lang-demo-en.html"));
+
+    // 站点语言切到 en 后，默认展示英文版本
+    let set = run(&p, &["config", "set", "language", "en"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let b2 = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b2.status.success(), "{}", stderr(&b2));
+    let index2 = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(index2.contains("English Title") && !index2.contains("中文标题"), "默认语言应跟随 language 配置: {}", index2);
+    let v2 = run(&p, &["verify", "--base-url", base]);
+    assert!(v2.status.success(), "{}", stdout(&v2));
+    fs::remove_dir_all(&p).unwrap();
+}

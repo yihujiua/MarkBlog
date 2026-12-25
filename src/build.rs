@@ -5,7 +5,7 @@ use crate::post::{esc, Post};
 use crate::template::{theme_dir, Templates};
 use crate::util::{self, year};
 use crate::verify;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -148,6 +148,35 @@ fn rewrite_root_relative_links(html: &str, bp: &str) -> String {
     out
 }
 
+/// 双语文章约定：文件名 slug 以 `-zh` / `-en` 结尾时视为同一篇文章的两种语言版本，
+/// 返回 (去掉后缀的 base, "zh"|"en")。
+pub fn split_translation_slug(slug: &str) -> Option<(&str, &str)> {
+    if let Some(base) = slug.strip_suffix("-zh") {
+        if !base.is_empty() { return Some((base, "zh")); }
+    }
+    if let Some(base) = slug.strip_suffix("-en") {
+        if !base.is_empty() { return Some((base, "en")); }
+    }
+    None
+}
+
+/// 文章页右上角的语言切换片段：只有配对（同 base 同时存在 -zh 与 -en）才输出。
+/// 当前语言高亮为不可点击文本，另一种语言是指向对应文章页的链接。
+fn lang_switch_html(slug: &str, bp: &str, groups: &BTreeMap<String, BTreeMap<String, String>>) -> String {
+    let Some((base, lang)) = split_translation_slug(slug) else { return String::new(); };
+    let Some(group) = groups.get(base) else { return String::new(); };
+    let (Some(zh), Some(en)) = (group.get("zh"), group.get("en")) else { return String::new(); };
+    match lang {
+        "zh" => format!(
+            "<span class=\"lang-current\" lang=\"zh-CN\">中文</span><span class=\"lang-sep\">/</span><a href=\"{}/posts/{}.html\" lang=\"en\" hreflang=\"en\">English</a>",
+            bp, esc(en)),
+        "en" => format!(
+            "<a href=\"{}/posts/{}.html\" lang=\"zh-CN\" hreflang=\"zh-CN\">中文</a><span class=\"lang-sep\">/</span><span class=\"lang-current\" lang=\"en\">English</span>",
+            bp, esc(zh)),
+        _ => String::new(),
+    }
+}
+
 /// 标签名 -> 文件名片段，与文章 slug 共用同一套 ASCII 规范化。
 pub fn url_tag(tag: &str) -> String {
     util::ascii_slug(tag)
@@ -236,7 +265,7 @@ fn section_pagination_html(
 }
 
 /// 构建期搜索索引：纯静态 JSON，服务层不新增任何端点。
-fn search_index(posts: &[Post], excerpt_chars: usize) -> String {
+fn search_index(posts: &[&Post], excerpt_chars: usize) -> String {
     let mut s = String::from("{\"posts\":[\n");
     for (i, p) in posts.iter().enumerate() {
         if i > 0 {
@@ -257,11 +286,11 @@ fn search_index(posts: &[Post], excerpt_chars: usize) -> String {
 }
 
 /// 按年份倒序聚合，全部在构建期切片。
-fn archive_content(tpls: &Templates, posts: &[Post], i18n: &I18n, r: &dyn Renderer, bp: &str) -> Result<(String, usize), String> {
+fn archive_content(tpls: &Templates, posts: &[&Post], i18n: &I18n, r: &dyn Renderer, bp: &str) -> Result<(String, usize), String> {
     let mut by_year: BTreeMap<&str, Vec<&Post>> = BTreeMap::new();
     for p in posts {
         let y = p.meta.date.get(..4).unwrap_or("未知");
-        by_year.entry(y).or_default().push(p);
+        by_year.entry(y).or_default().push(*p);
     }
     let mut sections = String::new();
     for (y, ps) in by_year.iter().rev() {
@@ -432,21 +461,49 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     let posts = ext.content.load(root, opts.include_drafts)?;
     let base = cfg.base().to_string();
     let bp = cfg.base_path();
+
+    // 双语配对：slug 以 -zh/-en 结尾且两种语言同时存在时，同一篇文章的另一种语言版本。
+    // 站点默认语言（blog.toml language 前缀，默认 zh-CN -> zh）的版本进入列表/归档/标签云/搜索/RSS；
+    // 其它语言版本仍生成独立页面（右上角切换可达），但默认不进入列表，保证“默认中文”。
+    let mut lang_groups: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for p in &posts {
+        if let Some((base_slug, lang)) = split_translation_slug(&p.slug) {
+            lang_groups.entry(base_slug.to_string()).or_default()
+                .insert(lang.to_string(), p.slug.clone());
+        }
+    }
+    let default_lang = cfg.language.split(|c| c == '-' || c == '_').next().unwrap_or("zh").to_ascii_lowercase();
+    let mut hidden_slugs: BTreeSet<String> = BTreeSet::new();
+    for group in lang_groups.values() {
+        if group.len() > 1 && group.contains_key(&default_lang) {
+            for (lang, slug) in group {
+                if *lang != default_lang { hidden_slugs.insert(slug.clone()); }
+            }
+        }
+    }
+    let listed: Vec<&Post> = posts.iter().filter(|p| !hidden_slugs.contains(&p.slug)).collect();
     let out = opts.out_dir;
     let name = out.file_name().and_then(|s| s.to_str()).unwrap_or("dist");
     let staging = root.join(format!("{}.tmp", name));
     let backup = root.join(format!("{}.old", name));
     let cache_path = root.join(format!(".markblog-cache-{}.json", name));
 
-    // 标签聚合与 slug 冲突检测
-    let mut by_tag: BTreeMap<String, Vec<&Post>> = BTreeMap::new();
+    // 标签聚合与 slug 冲突检测：all_by_tag 保证被隐藏的译文页里的标签链接也有对应页面；
+    // visible_by_tag 用于列表/标签云/分页（默认语言可见文章）。
+    let mut all_by_tag: BTreeMap<String, Vec<&Post>> = BTreeMap::new();
     for p in &posts {
         for t in &p.meta.tags {
-            by_tag.entry(t.clone()).or_default().push(p);
+            all_by_tag.entry(t.clone()).or_default().push(p);
+        }
+    }
+    let mut visible_by_tag: BTreeMap<String, Vec<&Post>> = BTreeMap::new();
+    for p in &listed {
+        for t in &p.meta.tags {
+            visible_by_tag.entry(t.clone()).or_default().push(p);
         }
     }
     let mut tag_slugs: BTreeMap<String, String> = BTreeMap::new();
-    for t in by_tag.keys() {
+    for t in all_by_tag.keys() {
         let s = url_tag(t);
         if let Some(prev) = tag_slugs.insert(s.clone(), t.clone()) {
             return Err(format!(
@@ -464,9 +521,9 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
                 if let Ok(vr) = verify::check(out, &base, false) {
                     if vr.ok() && vr.digest == c.digest {
                         return Ok(Report {
-                            posts: posts.len(), tags: by_tag.len(), files: vr.files,
-                            base_url: base.clone(), pages: (posts.len() + cfg.page_size.max(1) - 1) / cfg.page_size.max(1),
-                            years: posts.iter().map(|p| p.meta.date.get(..4).unwrap_or("")).collect::<std::collections::BTreeSet<_>>().len(),
+                            posts: posts.len(), tags: all_by_tag.len(), files: vr.files,
+                            base_url: base.clone(), pages: (listed.len() + cfg.page_size.max(1) - 1) / cfg.page_size.max(1),
+                            years: listed.iter().map(|p| p.meta.date.get(..4).unwrap_or("")).collect::<std::collections::BTreeSet<_>>().len(),
                             links: vr.links, warnings: vr.warnings, digest: vr.digest,
                             out_dir: out.display().to_string(), skipped: true,
                             theme: cfg.theme.clone(), language: cfg.language.clone(),
@@ -485,25 +542,27 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
         let tags = tag_links(p, &bp);
         // E2 接缝：默认实现委托 markdown_to_html，替换实现只改注册处
         let body = rewrite_root_relative_links(&r.markdown(&p.body_md), &bp);
+        let lang_switch = lang_switch_html(&p.slug, &bp, &lang_groups);
         let v = [
             ("title", p.meta.title.as_str()),
             ("date", p.meta.date.as_str()),
             ("tags", tags.as_str()),
             ("body", body.as_str()),
             ("base_path", bp.as_str()),
+            ("lang_switch", lang_switch.as_str()),
         ];
         let content = tfill(tpls.post(), &v, &i18n, r)?;
         let html = page(&tpls, &cfg, &i18n, r, &p.meta.title, &content)?;
         artifacts.push((format!("posts/{}.html", p.slug), html));
     }
 
-    // 2) 首页分页
+    // 2) 首页分页（只列默认语言可见文章）
     let page_size = cfg.page_size.max(1);
-    let total_pages = if posts.is_empty() { 1 } else { (posts.len() + page_size - 1) / page_size };
+    let total_pages = if listed.is_empty() { 1 } else { (listed.len() + page_size - 1) / page_size };
     for i in 0..total_pages {
         let start = i * page_size;
-        let end = (start + page_size).min(posts.len());
-        let items: String = posts[start..end].iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
+        let end = (start + page_size).min(listed.len());
+        let items: String = listed[start..end].iter().map(|p| list_item(p, &bp)).collect::<Vec<_>>().join("\n");
         let heading = if i == 0 {
             i18n.get("i18n_latest").to_string()
         } else {
@@ -521,7 +580,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     // 3) 标签页（tag_page_size > 0 时启用标签云按篇数排序 + 标签分页；= 0 保持旧输出）
     let tag_page_size = cfg.tag_page_size;
     let cloud: String = if tag_page_size > 0 {
-        let mut entries: Vec<(&String, &Vec<&Post>)> = by_tag.iter().collect();
+        let mut entries: Vec<(&String, &Vec<&Post>)> = visible_by_tag.iter().collect();
         entries.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
         entries.iter()
             .map(|(t, ps)| format!(
@@ -530,7 +589,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
             ))
             .collect::<Vec<_>>().join(" ")
     } else {
-        by_tag.iter()
+        visible_by_tag.iter()
             .map(|(t, ps)| format!(
                 "<a class=\"tag tag-lg\" href=\"{}/tags/{}.html\">#{} <sup>{}</sup></a>",
                 bp, url_tag(t), esc(t), ps.len()
@@ -542,7 +601,12 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     artifacts.push(("tags/index.html".into(),
         page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_tags"), &tag_page_content)?));
 
-    for (tag, ps) in &by_tag {
+    let mut tag_pagination: Vec<(String, usize)> = Vec::new();
+    for (tag, all_ps) in &all_by_tag {
+        let ps: &Vec<&Post> = match visible_by_tag.get(tag) {
+            Some(v) if !v.is_empty() => v,
+            _ => all_ps,
+        };
         let slug = url_tag(tag);
         let heading = format!("#{}", tag);
         if tag_page_size == 0 {
@@ -554,6 +618,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
             artifacts.push((format!("tags/{}.html", slug), html));
         } else {
             let total = (ps.len() + tag_page_size - 1) / tag_page_size;
+            if total > 1 { tag_pagination.push((slug.clone(), total)); }
             for i in 0..total {
                 let start = i * tag_page_size;
                 let end = (start + tag_page_size).min(ps.len());
@@ -578,7 +643,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     // 4) 年份归档：single 保持旧单页输出；year 生成 /archive/ 索引 + /archive/YYYY/ 每年独立页
     let by_year: BTreeMap<&str, Vec<&Post>> = {
         let mut m: BTreeMap<&str, Vec<&Post>> = BTreeMap::new();
-        for p in &posts {
+        for p in &listed {
             let y = p.meta.date.get(..4).unwrap_or("未知");
             m.entry(y).or_default().push(p);
         }
@@ -586,7 +651,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     };
     let year_count = by_year.len();
     if cfg.archive_layout == "single" {
-        let (archive_html, _) = archive_content(&tpls, &posts, &i18n, r, &bp)?;
+        let (archive_html, _) = archive_content(&tpls, &listed, &i18n, r, &bp)?;
         artifacts.push(("archive/index.html".into(),
             page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
     } else {
@@ -630,7 +695,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     rss.push_str(&format!("<link>{}</link>\n", esc(&base)));
     rss.push_str(&format!("<description>{}</description>\n", esc(&cfg.description)));
     rss.push_str(&format!("<language>{}</language>\n", esc(&cfg.language)));
-    for p in posts.iter().take(20) {
+    for p in listed.iter().take(20) {
         let pub_date = util::rfc822_date(p.meta.date.trim())
             .ok_or_else(|| format!("文章 {} 的日期无法转成 RFC 822: {}", p.slug, p.meta.date))?;
         rss.push_str("<item>\n");
@@ -651,12 +716,11 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
         urls.push(format!("{}{}", base, page_url(n)));
     }
     urls.extend(posts.iter().map(|p| format!("{}{}", base, p.url())));
-    urls.extend(by_tag.keys().map(|t| format!("{}/tags/{}.html", base, url_tag(t))));
+    urls.extend(all_by_tag.keys().map(|t| format!("{}/tags/{}.html", base, url_tag(t))));
     if tag_page_size > 0 {
-        for (t, ps) in &by_tag {
-            let total = (ps.len() + tag_page_size - 1) / tag_page_size;
-            for n in 2..=total {
-                urls.push(format!("{}/tags/{}/page/{}.html", base, url_tag(t), n));
+        for (slug, total) in &tag_pagination {
+            for n in 2..=*total {
+                urls.push(format!("{}/tags/{}/page/{}.html", base, slug, n));
             }
         }
     }
@@ -676,7 +740,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     artifacts.push(("sitemap.xml".into(), sm));
 
     // 7) 构建期搜索索引
-    artifacts.push(("search-index.json".into(), search_index(&posts, cfg.search_excerpt_chars)));
+    artifacts.push(("search-index.json".into(), search_index(&listed, cfg.search_excerpt_chars)));
 
     // 8) 404 与 robots：让产物目录拷到任意静态服务器即可用
     let nf = format!(
@@ -731,7 +795,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
 
     Ok(Report {
         posts: posts.len(),
-        tags: by_tag.len(),
+        tags: all_by_tag.len(),
         files: vr.files,
         base_url: base,
         pages: total_pages,
