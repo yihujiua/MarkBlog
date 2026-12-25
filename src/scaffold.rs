@@ -53,6 +53,10 @@ pub const FILES: &[(&str, &str)] = &[
     ("themes/compact/static/style.css", include_str!("../themes/compact/static/style.css")),
     ("themes/paper/templates/base.html", include_str!("../themes/paper/templates/base.html")),
     ("themes/paper/static/style.css", include_str!("../themes/paper/static/style.css")),
+    ("themes/console/templates/base.html", include_str!("../themes/console/templates/base.html")),
+    ("themes/console/templates/home.html", include_str!("../themes/console/templates/home.html")),
+    ("themes/console/templates/post.html", include_str!("../themes/console/templates/post.html")),
+    ("themes/console/static/style.css", include_str!("../themes/console/static/style.css")),
 ];
 
 /// 在 `dir` 初始化站点。目标目录不存在则创建；已存在且非空（或已有 blog.toml）拒绝，不覆盖任何文件。

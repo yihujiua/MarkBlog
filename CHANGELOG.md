@@ -13,6 +13,12 @@
 
 ### Added
 
+- 可选 `console` 主题：参考「Workshop Console」风格的新首页模板（`themes/console/templates/home.html`，Hero +
+  构建期统计 + 卡片网格），文章页保持浅色阅读面板并保留右上角语言切换；当前仓库 `blog.toml` 已切到 `theme = "console"`
+  （可随时 `markblog config set theme default` 切回）；`init` 脚手架同步内嵌该主题。
+- 模板机制增强：`Templates` 支持可选 `templates/home.html`（主题提供则首页使用它，否则回退 `index.html`，旧主题/夹具输出不变）；
+  站点统计变量 `post_count` / `tag_count` / `year_count` / `latest_year` 与缓存版本 `asset_version`（输入指纹前 8 位）注入模板/首页；
+  默认/compact/paper/console 主题的 CSS/JS 引用统一加 `?v={{asset_version}}` 刷新 GitHub Pages 缓存。
 - 双语文章支持：`posts/*-zh.md` 与 `posts/*-en.md` 自动配对，文章页右上角显示 `中文 / English` 手动切换；
   默认语言跟随 `blog.toml` 的 `language`（默认 `zh-CN` → 中文），默认只把对应语言版本纳入首页、归档、
   标签云、搜索索引与 RSS，另一语言详情页保留并可通过切换访问（sitemap 仍含两种语言 URL）；

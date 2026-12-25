@@ -213,7 +213,7 @@ fn scaffold_embedded_assets_match_repo() {
     assert!(checked >= 10, "有效内嵌资产太少: {}", checked);
 
     // 反向：仓库里这些目录下的每个文件都必须被 scaffold 收录
-    for dir in ["templates", "static", "i18n", "themes/compact", "themes/paper"] {
+    for dir in ["templates", "static", "i18n", "themes/compact", "themes/paper", "themes/console"] {
         fn walk(base: &PathBuf, dir: &PathBuf, out: &mut Vec<String>) {
             for e in fs::read_dir(dir).unwrap().flatten() {
                 let p = e.path();

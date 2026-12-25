@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="{{language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{{title}} · {{site_title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="alternate" type="application/rss+xml" title="{{site_title}}" href="{{base_path}}/rss.xml">
+<link rel="stylesheet" href="{{base_path}}/static/style.css?v={{asset_version}}">
+<script src="{{base_path}}/static/search.js?v={{asset_version}}" defer data-base="{{base_path}}"></script>
+</head>
+<body class="console">
+<div class="console-stage">
+  <header class="masthead">
+    <div class="masthead__mark">
+      <span class="masthead__glyph" aria-hidden="true">MB</span>
+      <span class="masthead__dot" aria-hidden="true"></span>
+      <a class="brand-name" href="{{base_path}}/">{{site_title}}</a>
+    </div>
+    <nav class="masthead__nav" aria-label="主导航">
+      <a href="{{base_path}}/">{{i18n_nav_home}}</a>
+      <a href="{{base_path}}/archive/">{{i18n_nav_archive}}</a>
+      <a href="{{base_path}}/tags/">{{i18n_nav_tags}}</a>
+      <a href="{{base_path}}/rss.xml">RSS</a>
+    </nav>
+    <div class="search-box">
+      <input id="search-input" type="search" placeholder="{{i18n_search_placeholder}}" autocomplete="off" aria-label="{{i18n_search_label}}">
+      <div id="search-results" class="search-results" data-empty="{{i18n_search_empty}}" hidden></div>
+    </div>
+  </header>
+  <main class="console-main">{{content}}</main>
+  <footer class="console-footer">
+    <p>&copy; {{year}} {{author}} · {{i18n_powered}}</p>
+    <p class="mono">{{base_path}}/ · STATIC BYTES · NO BACKEND</p>
+  </footer>
+</div>
+</body>
+</html>

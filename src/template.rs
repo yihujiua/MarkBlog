@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 pub struct Templates {
     base: String,
     index: String,
+    /// 首页专用模板：主题可选提供 `templates/home.html`；缺省回退到 index.html（旧行为）。
+    home: String,
     post: String,
     tags: String,
     archive: String,
@@ -34,17 +36,28 @@ impl Templates {
         };
         let base = get("base.html")?;
         let index = get("index.html")?;
+        // 可选 home.html：主题提供则首页使用它，否则回退 index.html 保持旧输出
+        let home_path = dir.join("templates").join("home.html");
+        let home_fallback = root.join("templates").join("home.html");
+        let home = if home_path.is_file() {
+            fs::read_to_string(&home_path).map_err(|e| format!("读取 {:?} 失败: {}", home_path, e))?
+        } else if home_fallback.is_file() {
+            fs::read_to_string(&home_fallback).map_err(|e| format!("读取 {:?} 失败: {}", home_fallback, e))?
+        } else {
+            index.clone()
+        };
         let post = get("post.html")?;
         let tags = get("tags.html")?;
         let archive = get("archive.html")?;
         let fingerprint = crate::util::sha256_hex(
-            format!("{}\0{}\0{}\0{}\0{}", base, index, post, tags, archive).as_bytes(),
+            format!("{}\0{}\0{}\0{}\0{}\0{}", base, index, home, post, tags, archive).as_bytes(),
         );
-        Ok(Self { base, index, post, tags, archive, fingerprint })
+        Ok(Self { base, index, home, post, tags, archive, fingerprint })
     }
 
     pub fn base(&self) -> &str { &self.base }
     pub fn index(&self) -> &str { &self.index }
+    pub fn home(&self) -> &str { &self.home }
     pub fn post(&self) -> &str { &self.post }
     pub fn tags(&self) -> &str { &self.tags }
     pub fn archive(&self) -> &str { &self.archive }

@@ -902,3 +902,48 @@ This is the English version.
     assert!(v2.status.success(), "{}", stdout(&v2));
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// console 主题：新增可选主题首页模板（home.html）+ Hero 统计变量 + 静态资源缓存版本参数。
+#[test]
+fn console_theme_renders_landing_stats_and_asset_version() {
+    let p = setup("console-theme");
+    let repo = project_root();
+    for d in ["templates", "static", "i18n", "themes"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    let set = run(&p, &["config", "set", "theme", "console"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--json"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    let home = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(home.contains("class=\"hero\""), "console 首页应有 Hero: {}", &home[..home.len().min(300)]);
+    assert!(home.contains("class=\"hero-stats\"") && home.contains("post_count") == false, "{}", home);
+    // 统计变量来自构建期（fixture：2 篇已发布文章）
+    assert!(home.contains("<dd>2</dd>"), "Hero 应渲染文章/标签/年份统计: {}", home);
+    assert!(home.contains("style.css?v="), "CSS 引用应带 asset_version: {}", home);
+    assert!(home.contains("search.js?v="), "JS 引用应带 asset_version: {}", home);
+    assert!(p.join("dist/posts/why-static.html").is_file());
+    let post = fs::read_to_string(p.join("dist/posts/why-static.html")).unwrap();
+    assert!(post.contains("console-article") && post.contains("lang-switch"), "文章页应使用浅色阅读面板并保留语言切换占位");
+
+    // 内容变化 → asset_version 变化
+    let ver1 = home.split("style.css?v=").nth(1).unwrap().split('"').next().unwrap().to_string();
+    fs::write(p.join("posts/2026-12-22-why-static.md"), fs::read_to_string(p.join("posts/2026-12-22-why-static.md")).unwrap().replace("第一性原理", "第一性原理（改）")).unwrap();
+    let b2 = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b2.status.success(), "{}", stderr(&b2));
+    let home2 = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    let ver2 = home2.split("style.css?v=").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert_ne!(ver1, ver2, "内容变化后静态资源版本应更新");
+
+    // 默认主题仍保持原样可用
+    assert!(run(&p, &["config", "set", "theme", "default"]).status.success());
+    let b3 = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b3.status.success(), "{}", stderr(&b3));
+    let home3 = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    assert!(!home3.contains("class=\"hero\""), "切换回默认主题不应保留 console Hero");
+    fs::remove_dir_all(&p).unwrap();
+}

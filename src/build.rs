@@ -49,7 +49,16 @@ impl Report {
     }
 }
 
-fn site_vars<'a>(cfg: &'a Config, year_str: &'a str, base_path: &'a str) -> Vec<(&'a str, &'a str)> {
+/// 站点级统计与版本信息，注入模板（Base / Home）。
+struct SiteInfo {
+    post_count: String,
+    tag_count: String,
+    year_count: String,
+    latest_year: String,
+    asset_version: String,
+}
+
+fn site_vars<'a>(cfg: &'a Config, year_str: &'a str, base_path: &'a str, info: &'a SiteInfo) -> Vec<(&'static str, &'a str)> {
     vec![
         ("site_title", cfg.title.as_str()),
         ("description", cfg.description.as_str()),
@@ -57,6 +66,11 @@ fn site_vars<'a>(cfg: &'a Config, year_str: &'a str, base_path: &'a str) -> Vec<
         ("language", cfg.language.as_str()),
         ("year", year_str),
         ("base_path", base_path),
+        ("post_count", info.post_count.as_str()),
+        ("tag_count", info.tag_count.as_str()),
+        ("year_count", info.year_count.as_str()),
+        ("latest_year", info.latest_year.as_str()),
+        ("asset_version", info.asset_version.as_str()),
     ]
 }
 
@@ -69,10 +83,10 @@ fn tfill(tpl: &str, vars: &[(&str, &str)], i18n: &I18n, r: &dyn Renderer) -> Res
     r.fill(tpl, &m)
 }
 
-fn page(tpls: &Templates, cfg: &Config, i18n: &I18n, r: &dyn Renderer, title: &str, content: &str) -> Result<String, String> {
+fn page(tpls: &Templates, cfg: &Config, i18n: &I18n, r: &dyn Renderer, title: &str, content: &str, info: &SiteInfo) -> Result<String, String> {
     let yr = year(cfg.offset_minutes());
     let bp = cfg.base_path();
-    let mut v: Vec<(&str, &str)> = site_vars(cfg, &yr, &bp);
+    let mut v: Vec<(&str, &str)> = site_vars(cfg, &yr, &bp, info);
     v.push(("title", title));
     v.push(("content", content));
     tfill(tpls.base(), &v, i18n, r)
@@ -514,6 +528,14 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     }
 
     let key = input_key(root, &opts, &cfg, &tpls, &i18n);
+    let year_set: BTreeSet<&str> = listed.iter().map(|p| p.meta.date.get(..4).unwrap_or("未知")).collect();
+    let info = SiteInfo {
+        post_count: listed.len().to_string(),
+        tag_count: visible_by_tag.len().to_string(),
+        year_count: year_set.len().to_string(),
+        latest_year: year_set.iter().next_back().copied().unwrap_or("").to_string(),
+        asset_version: key.chars().take(8).collect(),
+    };
     // 增量短路：输入指纹一致 + 目标目录内容指纹一致 + 门禁通过，才允许跳过
     if opts.incremental {
         if let Some(c) = read_cache(&cache_path) {
@@ -552,7 +574,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
             ("lang_switch", lang_switch.as_str()),
         ];
         let content = tfill(tpls.post(), &v, &i18n, r)?;
-        let html = page(&tpls, &cfg, &i18n, r, &p.meta.title, &content)?;
+        let html = page(&tpls, &cfg, &i18n, r, &p.meta.title, &content, &info)?;
         artifacts.push((format!("posts/{}.html", p.slug), html));
     }
 
@@ -569,10 +591,14 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
             i18n.format1("i18n_page_heading", &(i + 1).to_string())
         };
         let pagination = pagination_html(i + 1, total_pages, &i18n, &bp);
-        let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", pagination.as_str())];
+        let yr = year(cfg.offset_minutes());
+        let mut v = site_vars(&cfg, &yr, &bp, &info);
+        v.push(("heading", heading.as_str()));
+        v.push(("posts", items.as_str()));
+        v.push(("pagination", pagination.as_str()));
         let title: &str = if i == 0 { i18n.get("i18n_page_title") } else { &heading };
-        let content = tfill(tpls.index(), &v, &i18n, r)?;
-        let html = page(&tpls, &cfg, &i18n, r, title, &content)?;
+        let content = tfill(tpls.home(), &v, &i18n, r)?;
+        let html = page(&tpls, &cfg, &i18n, r, title, &content, &info)?;
         let rel = if i == 0 { "index.html".to_string() } else { format!("page/{}.html", i + 1) };
         artifacts.push((rel, html));
     }
@@ -599,7 +625,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     let tv = [("tags", cloud.as_str())];
     let tag_page_content = tfill(tpls.tags(), &tv, &i18n, r)?;
     artifacts.push(("tags/index.html".into(),
-        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_tags"), &tag_page_content)?));
+        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_tags"), &tag_page_content, &info)?));
 
     let mut tag_pagination: Vec<(String, usize)> = Vec::new();
     for (tag, all_ps) in &all_by_tag {
@@ -614,7 +640,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
             let empty = "";
             let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", empty)];
             let content = tfill(tpls.index(), &v, &i18n, r)?;
-            let html = page(&tpls, &cfg, &i18n, r, &heading, &content)?;
+            let html = page(&tpls, &cfg, &i18n, r, &heading, &content, &info)?;
             artifacts.push((format!("tags/{}.html", slug), html));
         } else {
             let total = (ps.len() + tag_page_size - 1) / tag_page_size;
@@ -633,7 +659,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
                 let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", pagination.as_str())];
                 let content = tfill(tpls.index(), &v, &i18n, r)?;
                 let title = if i == 0 { heading.clone() } else { format!("{} · 第 {} 页", heading, i + 1) };
-                let html = page(&tpls, &cfg, &i18n, r, &title, &content)?;
+                let html = page(&tpls, &cfg, &i18n, r, &title, &content, &info)?;
                 let rel = if i == 0 { format!("tags/{}.html", slug) } else { format!("tags/{}/page/{}.html", slug, i + 1) };
                 artifacts.push((rel, html));
             }
@@ -653,7 +679,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     if cfg.archive_layout == "single" {
         let (archive_html, _) = archive_content(&tpls, &listed, &i18n, r, &bp)?;
         artifacts.push(("archive/index.html".into(),
-            page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
+            page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html, &info)?));
     } else {
         let index_sections: String = by_year.iter().rev().map(|(y, ps)| format!(
             "<section class=\"archive-year\"><h2><a href=\"{}/archive/{}/\">{}</a> <sup>{}</sup></h2></section>",
@@ -661,7 +687,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
         )).collect::<Vec<_>>().join("\n");
         let archive_html = tfill(tpls.archive(), &[("years", index_sections.as_str())], &i18n, r)?;
         artifacts.push(("archive/index.html".into(),
-            page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html)?));
+            page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_archive"), &archive_html, &info)?));
         let archive_page_size = cfg.page_size.max(1);
         for (y, ps) in &by_year {
             let total = (ps.len() + archive_page_size - 1) / archive_page_size;
@@ -680,7 +706,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
                 let v = [("heading", heading.as_str()), ("posts", items.as_str()), ("pagination", pagination.as_str())];
                 let content = tfill(tpls.index(), &v, &i18n, r)?;
                 let title = if i == 0 { heading.clone() } else { format!("{} · 第 {} 页", heading, i + 1) };
-                let html = page(&tpls, &cfg, &i18n, r, &title, &content)?;
+                let html = page(&tpls, &cfg, &i18n, r, &title, &content, &info)?;
                 let rel = if i == 0 { format!("archive/{}/index.html", y) } else { format!("archive/{}/page/{}.html", y, i + 1) };
                 artifacts.push((rel, html));
             }
@@ -751,7 +777,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
         esc(i18n.get("i18n_back_home"))
     );
     artifacts.push(("404.html".into(),
-        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_notfound"), &nf)?));
+        page(&tpls, &cfg, &i18n, r, i18n.get("i18n_label_notfound"), &nf, &info)?));
     artifacts.push((
         "robots.txt".into(),
         format!("User-agent: *\nAllow: /\nSitemap: {}/sitemap.xml\n", plain(&base)),

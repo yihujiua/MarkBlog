@@ -6,7 +6,7 @@ markblog is a **pure-CLI Rust static site generator** (v0.7.0, 3 external crates
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"   # cargo is not always on non-interactive PATH
-cargo test                              # 36 tests (15 unit in src/tests.rs + 21 CLI in tests/cli.rs)
+cargo test                              # 37 tests (15 unit in src/tests.rs + 22 CLI in tests/cli.rs)
 cargo test --test cli <test_name>       # run one CLI test
 bash scripts/ci.sh                      # 8 gates, needs python3; writes ignored build/verify reports
 bash scripts/test_emacs.sh              # 8 ERT tests, runs emacs --batch -Q (zero external packages)
@@ -41,6 +41,7 @@ bash scripts/demo.sh                    # builds example demo into ignored demo/
 - `src/main.rs` CLI dispatch + `usage()` (source of truth for command surface); `src/config.rs` schema & config command helpers; `src/content.rs` post file ops; `src/publish.rs`/`target.rs` publish + E7 registry; `src/assets.rs` image/static upload management; `src/scaffold.rs` init embedding; `src/build.rs`/`verify.rs`/`util.rs` build kernel & SHA-256/digest; `src/tests.rs` unit + meta/gate tests; `tests/cli.rs` real-binary sandbox tests.
 - Runtime artifacts are gitignored: `dist*/`, `preview*/`, `demo/`, `publish*/`, `.markblog-cache-*.json`, `build-report.json`, `verify-report.json`; never commit them or hand-edit generated output.
 - Releases: commit style `<type>: <imperative>`; `Cargo.toml` version is the single source of truth, `CHANGELOG.md` must have matching `## [x.y.z]` section, tag is annotated `v<version>`. `v0.7.0` tag already exists; bump version before next tag. Release script does not commit, push, or deploy.
+- Theme/assets: optional `templates/home.html` falls back to `index.html` (legacy digest fixture still uses fixture templates); site vars include `post_count`/`tag_count`/`year_count`/`latest_year`/`asset_version`; CSS/JS links use `?v={{asset_version}}`. Built-in themes: default/compact/paper/console; repo `blog.toml` uses `theme = "console"`.
 - GitHub Pages deploy: `.github/workflows/pages.yml` builds with auto-computed project-page `base_url` and deploys `dist/` via Pages artifact; Markdown root-relative links in posts are rewritten with `base_path` at build time.
 - Bilingual posts pair by filename suffix `*-zh.md` / `*-en.md`: article page gets a top-right language switch; default `language` (zh-CN -> zh) variant is listed/archived/indexed/RSS, other variant page still generated and in sitemap. `tests/cli.rs::setup()` uses the v0.1.0 fixture templates (no switch markup), so switch tests explicitly copy current repo templates.
 - Large-site options (`tag_page_size`, `archive_layout`, `search_excerpt_chars`) default to legacy values (`0`/`single`/`600`) so the fixture digest stays unchanged; repo `blog.toml` and `src/scaffold.rs` enable recommended values (`10`/`year`/`200`).
