@@ -1,9 +1,12 @@
-<article class="post console-article">
-  <div class="post-head">
-    <h1 class="post-title">{{title}}</h1>
-    <div class="lang-switch" aria-label="Language">{{lang_switch}}</div>
-  </div>
-  <div class="meta"><time>{{date}}</time><span class="tags">{{tags}}</span></div>
-  <div class="markdown-body">{{body}}</div>
-</article>
+<div class="post-layout">
+  <article class="post console-article">
+    <div class="post-head">
+      <h1 class="post-title">{{title}}</h1>
+      <div class="lang-switch" aria-label="Language">{{lang_switch}}</div>
+    </div>
+    <div class="meta"><time>{{date}}</time><span class="tags">{{tags}}</span></div>
+    <div class="markdown-body">{{body}}</div>
+  </article>
+  {{toc}}
+</div>
 <p class="back"><a href="{{base_path}}/">&larr; {{i18n_back_home}}</a></p>

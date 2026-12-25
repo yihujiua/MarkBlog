@@ -8,13 +8,20 @@
 <link rel="alternate" type="application/rss+xml" title="{{site_title}}" href="{{base_path}}/rss.xml">
 <link rel="stylesheet" href="{{base_path}}/static/style.css?v={{asset_version}}">
 <script src="{{base_path}}/static/search.js?v={{asset_version}}" defer data-base="{{base_path}}"></script>
+<script src="{{base_path}}/static/toc.js?v={{asset_version}}" defer></script>
 </head>
 <body class="compact">
 <header class="site-head">
   <div class="wrap">
     <a class="brand" href="{{base_path}}/">{{site_title}}</a>
-    <nav><a href="{{base_path}}/">{{i18n_nav_home}}</a><a href="{{base_path}}/archive/">{{i18n_nav_archive}}</a><a href="{{base_path}}/tags/">{{i18n_nav_tags}}</a><a href="{{base_path}}/rss.xml">RSS</a></nav>
+    <nav>
+      <a href="{{base_path}}/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>{{i18n_nav_home}}</span></a>
+      <a href="{{base_path}}/archive/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>{{i18n_nav_archive}}</span></a>
+      <a href="{{base_path}}/tags/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="7.5" cy="7.5" r="1.3" fill="currentColor"/></svg><span>{{i18n_nav_tags}}</span></a>
+      <a href="{{base_path}}/rss.xml"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="5" cy="19" r="1.5" fill="currentColor"/></svg><span>RSS</span></a>
+    </nav>
     <div class="search-box">
+      <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
       <input id="search-input" type="search" placeholder="{{i18n_search_placeholder}}" autocomplete="off" aria-label="{{i18n_search_label}}">
       <div id="search-results" class="search-results" data-empty="{{i18n_search_empty}}" hidden></div>
     </div>

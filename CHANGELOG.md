@@ -13,6 +13,14 @@
 
 ### Added
 
+- 全天候昼夜主题（console 主题）：新增 `static/theme.js`，默认按本地时间自动（06:00–18:00 白天，其余夜晚），
+  右上角图标按钮循环 `自动 → 白天 → 夜晚`，选择存 `localStorage`（key `markblog-theme`）；console CSS 提供
+  浅色/深色两套 CSS 变量与阅读面板配色；所有主题导航、搜索框加内联 SVG 图标（无外链/CDN）。
+- 文章 TOC 与滚动高亮：新增配置 `toc = "off" | "on"`（默认 `off` 保持旧 digest；仓库与 `init` 开启），
+  构建期给 `h2`/`h3` 注入稳定 id 并生成 `<aside class="toc">`，新增 `static/toc.js` 根据阅读位置高亮当前章节
+  （`active` + `aria-current="location"`，长目录自动滚动可见）；桌面右侧 sticky 侧栏、窄屏折叠置于正文上方；
+  所有主题文章模板用 `post-layout` 包装并保留语言切换；新增回归
+  `toc_generates_heading_ids_and_scrollspy_assets` 与 `day_night_theme_icons_and_toggle_assets`。
 - 可选 `console` 主题：参考「Workshop Console」风格的新首页模板（`themes/console/templates/home.html`，Hero +
   构建期统计 + 卡片网格），文章页保持浅色阅读面板并保留右上角语言切换；当前仓库 `blog.toml` 已切到 `theme = "console"`
   （可随时 `markblog config set theme default` 切回）；`init` 脚手架同步内嵌该主题。

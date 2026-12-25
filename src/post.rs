@@ -250,3 +250,115 @@ pub fn load_posts(root: &Path, include_drafts: bool) -> Result<Vec<Post>, String
     posts.sort_by(|a, b| b.meta.date.cmp(&a.meta.date).then(a.slug.cmp(&b.slug)));
     Ok(posts)
 }
+
+/// TOC 条目：标题层级（2/3）、锚点 id、纯文本标题。
+pub struct TocEntry {
+    pub level: u8,
+    pub id: String,
+    pub text: String,
+}
+
+fn html_to_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
+        .split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_attr_id(attrs: &str) -> Option<String> {
+    let mut rest = attrs;
+    while let Some(pos) = rest.find("id=") {
+        let after = &rest[pos + 3..];
+        let mut chars = after.chars();
+        if let Some(q) = chars.next() {
+            if q == '"' || q == '\'' {
+                if let Some(end) = after[1..].find(q) {
+                    return Some(after[1..1 + end].to_string());
+                }
+            }
+        }
+        rest = &after;
+    }
+    None
+}
+
+/// v0.7.x TOC：在渲染后的文章 HTML 里给 h2/h3 注入稳定 id，并返回目录条目。
+/// 只在配置 `toc = "on"` 时调用；`toc = "off"` 走旧路径，保证旧 digest 不变。
+pub fn add_heading_anchors(html: &str) -> (String, Vec<TocEntry>) {
+    use std::collections::BTreeMap;
+    let mut out = String::with_capacity(html.len() + 256);
+    let mut toc: Vec<TocEntry> = Vec::new();
+    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    let mut i = 0usize;
+    while i < html.len() {
+        let rem = &html[i..];
+        let candidates = ["<h2", "<h3"];
+        let mut best: Option<(usize, u8, &str)> = None;
+        for cand in candidates {
+            if let Some(pos) = rem.find(cand) {
+                let abs = i + pos;
+                let level = if cand == "<h2" { 2u8 } else { 3u8 };
+                let after_ch = html[abs + cand.len()..].chars().next();
+                if matches!(after_ch, Some('>') | Some(' ') | Some('\t') | Some('\n') | Some('\r')) {
+                    if best.map(|(p, _, _)| abs < p).unwrap_or(true) {
+                        best = Some((abs, level, cand));
+                    }
+                }
+            }
+        }
+        let Some((pos, level, cand)) = best else {
+            out.push_str(rem);
+            break;
+        };
+        out.push_str(&html[i..pos]);
+        let gt_rel = match html[pos + cand.len()..].find('>') {
+            Some(x) => x,
+            None => { out.push_str(&html[pos..]); break; }
+        };
+        let gt = pos + cand.len() + gt_rel;
+        let open_tag = &html[pos..=gt];
+        let attrs = &html[pos + cand.len()..gt];
+        let close_tag = format!("</h{}>", level);
+        let inner_start = gt + 1;
+        let close_rel = match html[inner_start..].find(&close_tag) {
+            Some(x) => x,
+            None => { out.push_str(&html[pos..]); break; }
+        };
+        let close_start = inner_start + close_rel;
+        let inner = &html[inner_start..close_start];
+        let text = html_to_text(inner);
+
+        let (id, new_open) = if let Some(existing) = extract_attr_id(attrs) {
+            used.entry(existing.clone()).or_insert(1);
+            (existing, open_tag.to_string())
+        } else {
+            let base = format!("sec-{}", util::ascii_slug(if text.is_empty() { "section" } else { &text }));
+            let mut id = base.clone();
+            let mut n = 1usize;
+            while used.contains_key(&id) {
+                n += 1;
+                id = format!("{}-{}", base, n);
+            }
+            used.insert(id.clone(), 1);
+            let new_open = format!("<h{} id=\"{}\"{}>", level, id, attrs);
+            (id, new_open)
+        };
+        if !text.is_empty() {
+            toc.push(TocEntry { level, id, text });
+        }
+        out.push_str(&new_open);
+        out.push_str(inner);
+        out.push_str(&close_tag);
+        i = close_start + close_tag.len();
+    }
+    (out, toc)
+}

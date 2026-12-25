@@ -46,3 +46,32 @@ body.paper {
   .paper .post-head { flex-direction: column; gap: 2px; }
   .paper .lang-switch { padding-top: 0; }
 }
+
+/* 导航/搜索图标与文章 TOC */
+.paper .site-head nav a { display: inline-flex; align-items: center; gap: 5px; }
+.paper .nav-icon { width: 15px; height: 15px; flex: none; }
+.paper .search-box { position: relative; }
+.paper .search-box .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; color: var(--paper-muted); pointer-events: none; }
+.paper .search-icon svg { width: 14px; height: 14px; display: block; }
+.paper .search-box input { padding-left: 32px; }
+.paper .post-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (min-width: 980px) { .paper .post-layout:has(.toc) { grid-template-columns: minmax(0, 1fr) 205px; } }
+.paper .toc { font-size: 13px; color: var(--paper-muted); border-left: 1px solid var(--paper-rule); padding-left: 12px; }
+.paper .toc-box summary { cursor: pointer; font-weight: 700; color: var(--paper-ink); margin-bottom: 6px; list-style: none; }
+.paper .toc-box summary::-webkit-details-marker { display: none; }
+.paper .toc ul { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; }
+.paper .toc li { margin: 4px 0; line-height: 1.45; }
+.paper .toc li.toc-l3 { padding-left: 12px; font-size: 12px; }
+.paper .toc a { color: var(--paper-muted); text-decoration: none; display: block; padding: 2px 0; }
+.paper .toc a:hover, .paper .toc a.active { color: var(--paper-accent); }
+.paper .toc a.active { font-weight: 700; }
+.paper .markdown-body h2, .paper .markdown-body h3 { scroll-margin-top: 16px; }
+@media (min-width: 980px) {
+  .paper .toc { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow: auto; }
+  .paper .toc-box summary { display: none; }
+}
+@media (max-width: 979px) {
+  .paper .toc { border: 1px solid var(--paper-rule); border-radius: 4px; padding: 10px 14px; background: #fffdf8; order: -1; }
+  .paper .toc-box[open] ul { max-height: none; }
+}

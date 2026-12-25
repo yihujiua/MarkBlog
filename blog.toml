@@ -14,3 +14,4 @@ tag_page_size = 10
 archive_layout = "year"
 search_excerpt_chars = 200
 theme = "console"
+toc = "on"

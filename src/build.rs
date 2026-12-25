@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::ext::{Extensions, Renderer};
 use crate::i18n::I18n;
-use crate::post::{esc, Post};
+use crate::post::{add_heading_anchors, esc, Post, TocEntry};
 use crate::template::{theme_dir, Templates};
 use crate::util::{self, year};
 use crate::verify;
@@ -90,6 +90,18 @@ fn page(tpls: &Templates, cfg: &Config, i18n: &I18n, r: &dyn Renderer, title: &s
     v.push(("title", title));
     v.push(("content", content));
     tfill(tpls.base(), &v, i18n, r)
+}
+
+/// 生成文章右侧 TOC HTML（无标题时返回空串）。
+fn toc_html(entries: &[TocEntry]) -> String {
+    if entries.is_empty() { return String::new(); }
+    let mut s = String::from("<aside class=\"toc\" aria-label=\"目录\"><details class=\"toc-box\" open><summary>目录</summary><ul>");
+    for e in entries {
+        let cls = if e.level >= 3 { " class=\"toc-l3\"" } else { "" };
+        s.push_str(&format!("<li{}><a href=\"#{}\">{}</a></li>", cls, esc(&e.id), esc(&e.text)));
+    }
+    s.push_str("</ul></details></aside>");
+    s
 }
 
 fn tag_links(p: &Post, bp: &str) -> String {
@@ -563,7 +575,13 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     for p in &posts {
         let tags = tag_links(p, &bp);
         // E2 接缝：默认实现委托 markdown_to_html，替换实现只改注册处
-        let body = rewrite_root_relative_links(&r.markdown(&p.body_md), &bp);
+        let rendered = rewrite_root_relative_links(&r.markdown(&p.body_md), &bp);
+        let (body, toc_entries) = if cfg.toc == "on" {
+            add_heading_anchors(&rendered)
+        } else {
+            (rendered, Vec::new())
+        };
+        let toc = toc_html(&toc_entries);
         let lang_switch = lang_switch_html(&p.slug, &bp, &lang_groups);
         let v = [
             ("title", p.meta.title.as_str()),
@@ -572,6 +590,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
             ("body", body.as_str()),
             ("base_path", bp.as_str()),
             ("lang_switch", lang_switch.as_str()),
+            ("toc", toc.as_str()),
         ];
         let content = tfill(tpls.post(), &v, &i18n, r)?;
         let html = page(&tpls, &cfg, &i18n, r, &p.meta.title, &content, &info)?;

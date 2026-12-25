@@ -16,6 +16,7 @@ utc_offset = "+08:00"
 tag_page_size = 10
 archive_layout = "year"
 search_excerpt_chars = 200
+toc = "on"
 "#;
 
 const SAMPLE_POST: &str = r#"+++
@@ -46,6 +47,8 @@ pub const FILES: &[(&str, &str)] = &[
     ("templates/post.html", include_str!("../templates/post.html")),
     ("templates/tags.html", include_str!("../templates/tags.html")),
     ("static/search.js", include_str!("../static/search.js")),
+    ("static/theme.js", include_str!("../static/theme.js")),
+    ("static/toc.js", include_str!("../static/toc.js")),
     ("static/style.css", include_str!("../static/style.css")),
     ("i18n/en.toml", include_str!("../i18n/en.toml")),
     ("i18n/zh-CN.toml", include_str!("../i18n/zh-CN.toml")),

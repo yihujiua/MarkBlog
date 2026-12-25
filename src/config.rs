@@ -26,6 +26,7 @@ pub const CONFIG_SCHEMA: &[ConfigField] = &[
     ConfigField { key: "tag_page_size", ty: "int", group: "content", i18n_key: "cfg_tag_page_size", affects_cache: true, sensitive: false },
     ConfigField { key: "archive_layout", ty: "enum", group: "content", i18n_key: "cfg_archive_layout", affects_cache: true, sensitive: false },
     ConfigField { key: "search_excerpt_chars", ty: "int", group: "content", i18n_key: "cfg_search_excerpt_chars", affects_cache: true, sensitive: false },
+    ConfigField { key: "toc", ty: "enum", group: "content", i18n_key: "cfg_toc", affects_cache: true, sensitive: false },
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -46,6 +47,8 @@ pub struct Config {
     pub archive_layout: String,
     /// 搜索索引每篇正文摘录的字符上限（600 = 旧行为）。
     pub search_excerpt_chars: usize,
+    /// 文章目录：off = 不生成（旧行为，保默认 digest 兼容）/ on = 标题锚点 + 右侧 TOC。
+    pub toc: String,
 }
 
 impl Default for Config {
@@ -62,6 +65,7 @@ impl Default for Config {
             tag_page_size: 0,
             archive_layout: "single".into(),
             search_excerpt_chars: 600,
+            toc: "off".into(),
         }
     }
 }
@@ -95,6 +99,9 @@ impl Config {
         }
         if self.search_excerpt_chars == 0 {
             return Err("search_excerpt_chars 必须大于 0".into());
+        }
+        if !matches!(self.toc.as_str(), "off" | "on") {
+            return Err(format!("toc 非法: {:?}（可用 off|on）", self.toc));
         }
         self.set_base_url(None)
     }
@@ -157,6 +164,7 @@ impl Config {
             "tag_page_size" => self.tag_page_size.to_string(),
             "archive_layout" => self.archive_layout.clone(),
             "search_excerpt_chars" => self.search_excerpt_chars.to_string(),
+            "toc" => self.toc.clone(),
             _ => return None,
         })
     }
@@ -207,6 +215,13 @@ fn apply_value(cfg: &mut Config, key: &str, raw: &str) -> Result<(), String> {
                 return Err(format!("archive_layout 非法: {:?}（可用 single|year）", raw));
             }
             cfg.archive_layout = v.to_string();
+        }
+        ("enum", "toc") => {
+            let v = raw.trim();
+            if !matches!(v, "off" | "on") {
+                return Err(format!("toc 非法: {:?}（可用 off|on）", raw));
+            }
+            cfg.toc = v.to_string();
         }
         ("url", _) => {
             cfg.set_base_url(Some(raw.trim()))?;

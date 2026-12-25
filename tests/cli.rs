@@ -152,6 +152,8 @@ fn crash_recovery_restores_the_only_backup() {
 #[test]
 fn theme_and_language_switch_changes_output() {
     let p = setup("theme");
+    // 使用当前仓库静态资源（compact 主题需要新的 toc.js 等资源；fixture 静态仅用于旧 digest 锁定）
+    copy_dir(&project_root().join("static"), &p.join("static"));
     let cfg = p.join("blog.toml");
     let text = fs::read_to_string(&cfg).unwrap();
     let mut text = text.lines().filter(|l| !l.starts_with("language =") && !l.starts_with("theme ="))
@@ -947,3 +949,92 @@ fn console_theme_renders_landing_stats_and_asset_version() {
     assert!(!home3.contains("class=\"hero\""), "切换回默认主题不应保留 console Hero");
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// 文章 TOC：开启 toc 后生成标题锚点、目录 HTML 与滚动高亮脚本；重复标题自动唯一 id。
+#[test]
+fn toc_generates_heading_ids_and_scrollspy_assets() {
+    let p = setup("toc");
+    let repo = project_root();
+    for d in ["templates", "static", "i18n", "themes"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    assert!(run(&p, &["config", "set", "toc", "on"]).status.success());
+    fs::write(p.join("posts/2026-12-24-toc-demo.md"), r#"+++
+title = "TOC Demo"
+date = "2026-12-24"
+description = "toc"
+tags = ["doc"]
+draft = false
++++
+
+## 第一节
+
+内容一。
+
+## 第一节
+
+内容二。
+
+### 子节
+
+内容三。
+"#).unwrap();
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    let html = fs::read_to_string(p.join("dist/posts/toc-demo.html")).unwrap();
+    assert!(html.contains("<aside class=\"toc\""), "缺少 TOC 侧栏: {}", html);
+    assert!(html.contains("href=\"#sec-"), "缺少 TOC 锚点链接: {}", html);
+    let id1 = "id=\"sec-u7b2c-u4e00-u8282\"";
+    let id2 = "id=\"sec-u7b2c-u4e00-u8282-2\"";
+    assert!(html.contains(id1), "缺少首个标题 id: {}", html);
+    assert!(html.contains(id2), "重复标题应生成 -2 后缀: {}", html);
+    assert!(html.contains("toc-l3"), "h3 应有缩进类: {}", html);
+    assert!(html.contains("toc.js?v="), "文章应加载 toc.js 并带版本号");
+    assert!(p.join("dist/static/toc.js").is_file());
+    let css = fs::read_to_string(p.join("dist/static/style.css")).unwrap();
+    assert!(css.contains(".toc a.active"), "CSS 应包含 TOC 激活样式");
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// 全部主题菜单图标 + console 主题昼夜切换与三态按钮/资源；所有主题都能通过严格 verify。
+#[test]
+fn day_night_theme_icons_and_toggle_assets() {
+    let p = setup("daynight");
+    let repo = project_root();
+    for d in ["templates", "static", "i18n", "themes"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    let base = "https://example.com/blog";
+    for theme in ["default", "compact", "paper", "console"] {
+        assert!(run(&p, &["config", "set", "theme", theme]).status.success());
+        let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+        assert!(b.status.success(), "{}: {}", theme, stderr(&b));
+        let v = run(&p, &["verify", "--base-url", base]);
+        assert!(v.status.success(), "{}: {}", theme, stdout(&v));
+        let home = fs::read_to_string(p.join("dist/index.html")).unwrap();
+        assert!(home.matches("class=\"nav-icon\"").count() >= 4, "{} 菜单缺图标", theme);
+        assert!(home.contains("class=\"search-icon\""), "{} 搜索框缺图标", theme);
+        assert!(home.contains("toc.js?v="), "{} 未加载 toc.js", theme);
+        if theme == "console" {
+            assert!(home.contains("id=\"theme-toggle\""), "console 缺主题切换按钮");
+            assert!(home.contains("class=\"icon icon-auto\"") || home.contains("icon icon-auto"), "缺 auto 图标");
+            assert!(home.contains("class=\"icon icon-light\"") || home.contains("icon icon-light"), "缺 light 图标");
+            assert!(home.contains("class=\"icon icon-dark\"") || home.contains("icon icon-dark"), "缺 dark 图标");
+            assert!(home.contains("theme.js?v="), "console 缺 theme.js");
+            assert!(path_exists(&p.join("dist/static/theme.js")));
+            let css = fs::read_to_string(p.join("dist/static/style.css")).unwrap();
+            assert!(css.contains("html[data-theme=\"light\"]"), "console 缺白天变量");
+            assert!(css.contains("html[data-theme=\"dark\"]"), "console 缺夜晚变量");
+            assert!(css.contains("data-theme-mode=\"auto\""), "console 缺三态图标切换规则");
+            let js = fs::read_to_string(p.join("dist/static/theme.js")).unwrap();
+            assert!(js.contains("markblog-theme") && js.contains("getHours"), "theme.js 应含自动时间规则");
+        }
+    }
+    fs::remove_dir_all(&p).unwrap();
+}
+
+fn path_exists(p: &Path) -> bool { p.is_file() }

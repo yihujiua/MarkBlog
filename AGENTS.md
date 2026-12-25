@@ -6,7 +6,7 @@ markblog is a **pure-CLI Rust static site generator** (v0.7.0, 3 external crates
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"   # cargo is not always on non-interactive PATH
-cargo test                              # 37 tests (15 unit in src/tests.rs + 22 CLI in tests/cli.rs)
+cargo test                              # 39 tests (15 unit in src/tests.rs + 24 CLI in tests/cli.rs)
 cargo test --test cli <test_name>       # run one CLI test
 bash scripts/ci.sh                      # 8 gates, needs python3; writes ignored build/verify reports
 bash scripts/test_emacs.sh              # 8 ERT tests, runs emacs --batch -Q (zero external packages)
@@ -44,5 +44,6 @@ bash scripts/demo.sh                    # builds example demo into ignored demo/
 - Theme/assets: optional `templates/home.html` falls back to `index.html` (legacy digest fixture still uses fixture templates); site vars include `post_count`/`tag_count`/`year_count`/`latest_year`/`asset_version`; CSS/JS links use `?v={{asset_version}}`. Built-in themes: default/compact/paper/console; repo `blog.toml` uses `theme = "console"`.
 - GitHub Pages deploy: `.github/workflows/pages.yml` builds with auto-computed project-page `base_url` and deploys `dist/` via Pages artifact; Markdown root-relative links in posts are rewritten with `base_path` at build time.
 - Bilingual posts pair by filename suffix `*-zh.md` / `*-en.md`: article page gets a top-right language switch; default `language` (zh-CN -> zh) variant is listed/archived/indexed/RSS, other variant page still generated and in sitemap. `tests/cli.rs::setup()` uses the v0.1.0 fixture templates (no switch markup), so switch tests explicitly copy current repo templates.
+- `toc = "off"|"on"` (default off preserves digest fixture): when on, build injects heading ids (`sec-*`) + `<aside class="toc">`, and `static/toc.js` handles scrollspy; `static/theme.js` drives console day/night 3-state (auto 06-18 local / light / dark) stored in `localStorage` key `markblog-theme`. Both JS files are embedded in `src/scaffold.rs`.
 - Large-site options (`tag_page_size`, `archive_layout`, `search_excerpt_chars`) default to legacy values (`0`/`single`/`600`) so the fixture digest stays unchanged; repo `blog.toml` and `src/scaffold.rs` enable recommended values (`10`/`year`/`200`).
 - P0 (`v0.6.0`) and P1-A/P1-B (`v0.7.0`: assets CLI, Emacs assets-add, publish recipes GitHub Pages/Netlify/S3, full-chain CLI test) are done; `v0.7.0` is tagged. Remaining work is P2 in `docs/ITERATION_PLAN.md` (E3–E6/E8 extension contracts — demand-driven, not scheduled).
