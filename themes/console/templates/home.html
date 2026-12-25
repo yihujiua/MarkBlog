@@ -1,14 +1,68 @@
 <section class="hero">
-  <p class="eyebrow"><span class="tick" aria-hidden="true"></span>MARKBLOG · PURE STATIC</p>
-  <h1 class="hero-title">{{site_title}}</h1>
-  <p class="hero-lede">{{description}}</p>
-  <dl class="hero-stats">
-    <div class="stat"><dt>文章</dt><dd>{{post_count}}</dd></div>
-    <div class="stat"><dt>标签</dt><dd>{{tag_count}}</dd></div>
-    <div class="stat"><dt>年份</dt><dd>{{year_count}}</dd></div>
-    <div class="stat"><dt>作者</dt><dd class="stat-small">{{author}}</dd></div>
-  </dl>
+  <div class="hero-copy">
+    <p class="eyebrow"><span class="tick" aria-hidden="true"></span>MARKBLOG · PURE STATIC</p>
+    <h1 class="hero-title">{{site_title}}</h1>
+    <p class="hero-lede">{{description}}</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="{{base_path}}/archive/"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-archive"></use></svg>浏览归档</a>
+      <a class="btn" href="{{base_path}}/rss.xml"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-rss"></use></svg>订阅 RSS</a>
+    </div>
+    <dl class="hero-stats">
+      <div class="stat"><dt>文章</dt><dd>{{post_count}}</dd></div>
+      <div class="stat"><dt>标签</dt><dd>{{tag_count}}</dd></div>
+      <div class="stat"><dt>年份</dt><dd>{{year_count}}</dd></div>
+      <div class="stat"><dt>最近年份</dt><dd class="stat-small">{{latest_year}}</dd></div>
+    </dl>
+  </div>
+  <div class="terminal" role="img" aria-label="markblog 构建管线">
+    <div class="terminal-bar">
+      <span class="terminal-dot dot-a" aria-hidden="true"></span>
+      <span class="terminal-dot dot-b" aria-hidden="true"></span>
+      <span class="terminal-dot dot-c" aria-hidden="true"></span>
+      <span class="terminal-title">markblog / build</span>
+    </div>
+    <pre><span class="term-prompt">$</span> markblog build --base-url …
+<span class="term-ok">✓</span> load posts        {{post_count}} posts
+<span class="term-ok">✓</span> render pages      {{tag_count}} tags · {{year_count}} years
+<span class="term-ok">✓</span> verify links
+<span class="term-ok">✓</span> atomic commit
+<span class="term-badge">STATIC OK</span> rev {{asset_version}}</pre>
+  </div>
 </section>
+
+<section class="features" aria-label="核心能力">
+  <div class="feature-card">
+    <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-terminal"></use></svg></span>
+    <h3>纯 CLI 入口</h3>
+    <p>一个命令完成构建、校验、预览与发布，无后台服务。</p>
+  </div>
+  <div class="feature-card">
+    <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-container"></use></svg></span>
+    <h3>Docker 零安装</h3>
+    <p>宿主机只需 Docker Engine + Compose v2，容器用完即删。</p>
+  </div>
+  <div class="feature-card">
+    <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-shield"></use></svg></span>
+    <h3>digest 门禁</h3>
+    <p>严格 verify + 原子提交，校验不过产物一个字节不动。</p>
+  </div>
+  <div class="feature-card">
+    <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-languages"></use></svg></span>
+    <h3>双语文章</h3>
+    <p>中文默认展示，右上角一键切换到 English。</p>
+  </div>
+  <div class="feature-card">
+    <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-editor"></use></svg></span>
+    <h3>Emacs 集成</h3>
+    <p>单文件零依赖 markblog.el，在 Emacs 内完成全部写作流。</p>
+  </div>
+  <div class="feature-card">
+    <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-palette"></use></svg></span>
+    <h3>主题与 i18n</h3>
+    <p>逐文件回退的主题包，内置 default / compact / paper / console。</p>
+  </div>
+</section>
+
 <div class="section-head">
   <h2 class="section-title">{{heading}}</h2>
   <p class="section-hint">点击卡片阅读 · 纯静态字节 · 无后端</p>

@@ -12,7 +12,7 @@
 | `base_url` | url | `http://localhost:8080` | RSS/sitemap/robots 的绝对地址；可带子路径如 `https://user.github.io/blog` |
 | `language` | enum | `zh-CN` | 加载 `i18n/<language>.toml`（自带 `zh-CN`、`en`） |
 | `page_size` | int | `10` | 首页每页文章数 |
-| `theme` | enum | `default` | `themes/<name>/`，逐文件回退到根目录模板/静态资源（自带 `compact`、`paper`、`console`；`console` 为工业控制台风格首页 + 浅色文章阅读页） |
+| `theme` | enum | `default` | `themes/<name>/`，逐文件回退到根目录模板/静态资源（自带 `compact`、`paper`、`console`；`console` 为工业控制台风格首页（Hero 双栏 + 构建管线终端卡片 + 核心能力图标卡 + 文章卡片网格）、品牌 Logo/Favicon 与图标 sprite、支持昼夜主题与浅/深色文章阅读面板） |
 | `utc_offset` | string | `+08:00` | 固定本地时区偏移，决定 `new` 默认日期与页脚年份 |
 | `tag_page_size` | int | `0` | 标签页每页文章数；`0` = 不分页（旧行为）；推荐大站点设为 `10` |
 | `archive_layout` | enum | `single` | 归档布局：`single` = 单页全部年份（旧行为）；`year` = `/archive/` 年份索引 + `/archive/YYYY/` 每年页面；推荐 `year` |

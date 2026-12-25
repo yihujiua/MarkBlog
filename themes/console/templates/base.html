@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="dark light">
 <title>{{title}} · {{site_title}}</title>
 <meta name="description" content="{{description}}">
+<link rel="icon" type="image/svg+xml" href="{{base_path}}/static/favicon.svg">
 <link rel="alternate" type="application/rss+xml" title="{{site_title}}" href="{{base_path}}/rss.xml">
 <script src="{{base_path}}/static/theme.js?v={{asset_version}}"></script>
 <link rel="stylesheet" href="{{base_path}}/static/style.css?v={{asset_version}}">
@@ -17,23 +18,30 @@
 <div class="console-stage">
   <header class="masthead">
     <div class="masthead__mark">
-      <span class="masthead__glyph" aria-hidden="true">MB</span>
+      <span class="masthead__glyph" aria-hidden="true">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M7 9h3.6l3.4 5 3.4-5H21v14h-3.2v-8.8L14 19.4l-3.8-5.2V23H7z" fill="currentColor"/>
+          <rect x="23" y="7" width="4" height="4" fill="var(--amber)"/>
+          <path d="M7 25h18" stroke="var(--teal)" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </span>
       <span class="masthead__dot" aria-hidden="true"></span>
       <a class="brand-name" href="{{base_path}}/">{{site_title}}</a>
     </div>
     <nav class="masthead__nav" aria-label="主导航">
-      <a href="{{base_path}}/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>{{i18n_nav_home}}</span></a>
-      <a href="{{base_path}}/archive/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>{{i18n_nav_archive}}</span></a>
-      <a href="{{base_path}}/tags/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="7.5" cy="7.5" r="1.3" fill="currentColor"/></svg><span>{{i18n_nav_tags}}</span></a>
-      <a href="{{base_path}}/rss.xml"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="5" cy="19" r="1.5" fill="currentColor"/></svg><span>RSS</span></a>
+      <a href="{{base_path}}/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-home"></use></svg><span>{{i18n_nav_home}}</span></a>
+      <a href="{{base_path}}/archive/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-archive"></use></svg><span>{{i18n_nav_archive}}</span></a>
+      <a href="{{base_path}}/tags/"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-tag"></use></svg><span>{{i18n_nav_tags}}</span></a>
+      <a href="{{base_path}}/rss.xml"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-rss"></use></svg><span>RSS</span></a>
       <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="主题：自动（按时间），点击切换">
-        <svg class="icon icon-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>
-        <svg class="icon icon-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <svg class="icon icon-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <svg class="icon icon-auto" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-auto"></use></svg>
+        <svg class="icon icon-light" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-sun"></use></svg>
+        <svg class="icon icon-dark" viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-moon"></use></svg>
       </button>
     </nav>
     <div class="search-box">
-      <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+      <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="{{base_path}}/static/icons.svg#i-search"></use></svg></span>
       <input id="search-input" type="search" placeholder="{{i18n_search_placeholder}}" autocomplete="off" aria-label="{{i18n_search_label}}">
       <div id="search-results" class="search-results" data-empty="{{i18n_search_empty}}" hidden></div>
     </div>

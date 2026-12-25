@@ -1096,3 +1096,46 @@ title = "demo" # comment
     }
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// markblog 品牌图标系统与 console 首页视觉：Logo mark、图标 sprite、favicon、终端构建卡片、Feature Grid。
+#[test]
+fn console_home_visual_icons_and_favicon() {
+    let p = setup("visual");
+    let repo = project_root();
+    for d in ["templates", "static", "i18n", "themes"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    assert!(run(&p, &["config", "set", "theme", "console"]).status.success());
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    let home = fs::read_to_string(p.join("dist/index.html")).unwrap();
+    for needle in ["class=\"hero-copy\"", "class=\"terminal\"", "class=\"hero-cta\"",
+                   "class=\"features\"", "class=\"brand-mark\"", "rel=\"icon\"",
+                   "favicon.svg", "icons.svg#i-terminal", "icons.svg#i-shield",
+                   "icons.svg#i-home", "icons.svg#i-sun"] {
+        assert!(home.contains(needle), "console 首页缺少 {}: {}", needle, &home[..home.len().min(500)]);
+    }
+    assert_eq!(home.matches("class=\"feature-card\"").count(), 6, "应有 6 张核心能力卡片");
+    assert!(home.contains("<use href=\"/blog/static/icons.svg#i-languages\">"));
+    assert!(p.join("dist/static/icons.svg").is_file());
+    assert!(p.join("dist/static/favicon.svg").is_file());
+    let sprite = fs::read_to_string(p.join("dist/static/icons.svg")).unwrap();
+    for sym in ["i-home", "i-archive", "i-tag", "i-rss", "i-search", "i-sun", "i-moon",
+                "i-auto", "i-terminal", "i-container", "i-shield", "i-git", "i-palette",
+                "i-globe", "i-languages", "i-editor", "i-book", "i-copy"] {
+        assert!(sprite.contains(&format!("id=\"{}\"", sym)), "icons.svg 缺少 symbol {}", sym);
+    }
+    let css = fs::read_to_string(p.join("dist/static/style.css")).unwrap();
+    assert!(css.contains(".terminal") && css.contains(".feature-card") && css.contains(".hero-cta"));
+    for f in ["templates/base.html", "themes/compact/templates/base.html",
+              "themes/paper/templates/base.html", "themes/console/templates/base.html"] {
+        let src = fs::read_to_string(repo.join(f)).unwrap();
+        assert!(src.contains("favicon.svg"), "{} 缺 favicon", f);
+        assert!(src.contains("icons.svg#i-home"), "{} 缺图标 sprite 引用", f);
+    }
+    fs::remove_dir_all(&p).unwrap();
+}

@@ -42,6 +42,8 @@ assert not re.search(r'"api"\s*=>', main), "main.rs 仍有 api 子命令分支"
 for f in (ROOT / "static").glob("*"):
     if f.is_file():
         t = f.read_text(encoding="utf-8", errors="ignore")
+        # SVG 的 xmlns / xlink 命名空间声明不算外链资源
+        t = t.replace("http://www.w3.org/2000/svg", "").replace("http://www.w3.org/1999/xlink", "")
         assert not re.search(r'https?://', t), f"static/{f.name} 出现外链"
 
 print("cli surface: pure CLI | commands: %d | no control-plane residue" % len(required))

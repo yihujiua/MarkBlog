@@ -102,7 +102,7 @@ draft = true
 
 `title` / `description` / `author` / `base_url` / `language` / `page_size` / `theme` / `utc_offset` / `tag_page_size` / `archive_layout` / `search_excerpt_chars` / `toc`，由 `CONFIG_SCHEMA` 统一声明、校验并驱动增量缓存键。新增项默认保持旧行为（`0` / `single` / `600` / `off`），`init` 生成的站点默认启用推荐值（标签分页、按年归档、精简搜索索引、文章 TOC）。
 用 `markblog config list/get/set` 查看或修改；优先级：`默认值 < blog.toml < CLI --base-url`。
-`theme` 指向 `themes/<name>/`，逐文件回退到根目录模板/静态资源（内置 `default`、`compact`、`paper`、`console`；`console` 是工业控制台风格首页，支持按本地时间自动的昼/夜主题与手动三态切换）；所有主题导航与搜索框带内联 SVG 图标，文章页支持右侧滚动高亮 TOC；`language` 决定加载 `i18n/<language>.toml`。
+`theme` 指向 `themes/<name>/`，逐文件回退到根目录模板/静态资源（内置 `default`、`compact`、`paper`、`console`；`console` 是工业控制台风格首页（Hero 双栏 + 构建管线终端卡片 + 核心能力图标卡 + 文章卡片网格），带品牌 Logo/Favicon 与统一图标 sprite `static/icons.svg`，支持按本地时间自动的昼/夜主题与手动三态切换）；所有主题导航与搜索框带内联 SVG 图标，文章页支持右侧滚动高亮 TOC；`language` 决定加载 `i18n/<language>.toml`。
 更多说明见 [docs/user/CONFIG.md](docs/user/CONFIG.md)；远程发布配方见 [docs/user/PUBLISH.md](docs/user/PUBLISH.md)；GitHub Pages 自动部署（含项目页子路径与 Markdown 站内链接自动补前缀）见 [docs/user/DEPLOY.md](docs/user/DEPLOY.md)。
 
 ## 环境与工具链（Docker-only）

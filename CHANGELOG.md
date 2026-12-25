@@ -13,6 +13,11 @@
 
 ### Added
 
+- markblog 图标系统与首页视觉升级：新增 `static/icons.svg` SVG sprite（导航、搜索、昼夜、终端、Docker、
+  verify 盾牌、Git 发布、主题、i18n、双语、Emacs 编辑器、文档等 18 个 24×24 线性图标）与 `static/favicon.svg`；
+  四个主题统一改用 sprite 图标并挂 favicon；console 首页升级为 Hero 双栏（左侧标题/简介/CTA/统计，右侧纯 HTML/CSS
+  构建管线终端卡片）+ 6 张核心能力 Feature Grid + 文章卡片网格（卡片箭头 CTA）；品牌 mark 图形替换 MB 文本；
+  `init` 内嵌新图标资源；新增回归 `console_home_visual_icons_and_favicon`。
 - 代码块语法高亮与一键复制：新增 `static/code.js`（纯原生 tokenizer + DOM 文本节点渲染，零 CDN/外部库、无 innerHTML 注入），
   支持 bash/sh、rust、toml、elisp、markdown、json/js/python；代码块左上角显示语言名，右上角「复制」按钮
   （`navigator.clipboard` + `execCommand` 回退，已复制/复制失败反馈）；所有主题加入对应 token 配色与按钮样式，
