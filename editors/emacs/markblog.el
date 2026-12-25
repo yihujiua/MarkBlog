@@ -1,6 +1,6 @@
 ;;; markblog.el --- Emacs integration for the markblog CLI  -*- lexical-binding: t; -*-
 
-;; Version: 0.6.0
+;; Version: 0.7.0
 ;; Package-Requires: ((emacs "28.1"))
 ;; Keywords: tools, markdown, blog
 ;; URL: https://example.invalid/markblog
@@ -450,6 +450,25 @@ SENTINEL defaults to a display-and-message sentinel."
       (let ((res (markblog--call-ok root (list "config" "set" key value))))
         (message "%s" (string-trim res))))))
 
+(defun markblog--parse-asset (text)
+  "Parse `markblog assets add --json` output into an alist."
+  (let ((obj (markblog--parse-json text)))
+    (list (cons 'id (cdr (assq 'id obj)))
+          (cons 'file (cdr (assq 'file obj)))
+          (cons 'markdown (cdr (assq 'markdown obj))))))
+
+(defun markblog-assets-add (file)
+  "Upload FILE to static/uploads/ and insert its Markdown reference at point."
+  (interactive (list (read-file-name "图片文件: ")))
+  (let* ((root (markblog--root-or-error))
+         (abs (expand-file-name file))
+         (out (markblog--call-ok root (list "assets" "add" abs "--json")))
+         (asset (markblog--parse-asset out))
+         (md (or (cdr (assq 'markdown asset)) (user-error "assets add 未返回 markdown 引用"))))
+    (insert md)
+    (message "已插入资源引用: %s" (cdr (assq 'id asset)))
+    md))
+
 (defun markblog-validate-buffer ()
   "Validate the current post buffer using `markblog validate`."
   (interactive)
@@ -477,6 +496,7 @@ SENTINEL defaults to a display-and-message sentinel."
                     ("publish" . markblog-publish)
                     ("config get" . markblog-config-get)
                     ("config set" . markblog-config-set)
+                    ("assets add" . markblog-assets-add)
                     ("validate buffer" . markblog-validate-buffer)
                     ("doctor" . markblog-doctor)))
          (pick (completing-read "markblog: " (mapcar #'car choices) nil t)))
@@ -499,6 +519,7 @@ SENTINEL defaults to a display-and-message sentinel."
         ("c" "读取配置" markblog-config-get)
         ("C" "修改配置" markblog-config-set)
         ("u" "发布 publish" markblog-publish)
+        ("i" "插入图片资源" markblog-assets-add)
         ("t" "校验当前 buffer" markblog-validate-buffer)
         ("d" "诊断 doctor" markblog-doctor)]])
   (defun markblog-menu () (interactive) (markblog--menu-completing)))
@@ -511,6 +532,7 @@ SENTINEL defaults to a display-and-message sentinel."
 (define-key markblog-mode-map (kbd "C-c C-k") #'markblog-preview-stop)
 (define-key markblog-mode-map (kbd "C-c C-u") #'markblog-publish)
 (define-key markblog-mode-map (kbd "C-c C-m") #'markblog-menu)
+(define-key markblog-mode-map (kbd "C-c C-i") #'markblog-assets-add)
 (define-key markblog-mode-map (kbd "C-c C-t") #'markblog-validate-buffer)
 
 (provide 'markblog)

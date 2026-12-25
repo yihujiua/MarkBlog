@@ -501,3 +501,222 @@ fn serve_cli_previews_without_touching_dist() {
     assert!(manifest.contains(&before), "预览不得污染 dist/: {}", manifest);
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[test]
+fn assets_cli_manages_uploads_and_builds() {
+    let p = setup("assets");
+    // 合法图片：复制到 static/uploads/ 并打印 Markdown 引用
+    fs::write(p.join("pic.png"), b"fake-png-bytes").unwrap();
+    let add = run(&p, &["assets", "add", "pic.png", "--json"]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    let aj = stdout(&add);
+    assert!(aj.contains("\"id\":\"pic.png\""), "{}", aj);
+    assert!(aj.contains("![pic](/static/uploads/pic.png)"), "{}", aj);
+    assert!(p.join("static/uploads/pic.png").is_file());
+
+    // 同名同内容 → 复用；同名不同内容 → 追加哈希后缀，不覆盖已有资源
+    let again = run(&p, &["assets", "add", "pic.png", "--json"]);
+    assert!(again.status.success());
+    assert!(stdout(&again).contains("\"id\":\"pic.png\""));
+    fs::write(p.join("pic.png"), b"different-bytes").unwrap();
+    let diff = run(&p, &["assets", "add", "pic.png", "--json"]);
+    assert!(diff.status.success(), "{}", stderr(&diff));
+    let dj = stdout(&diff);
+    assert!(dj.contains("\"id\":\"pic-"), "不同内容应生成新 id: {}", dj);
+    assert_eq!(fs::read(p.join("static/uploads/pic.png")).unwrap(), b"fake-png-bytes");
+
+    let list = run(&p, &["assets", "list", "--json"]);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert!(stdout(&list).contains("static/uploads/pic.png"), "{}", stdout(&list));
+
+    // 构建后进入 dist/static/uploads/
+    let b = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    assert!(p.join("dist/static/uploads/pic.png").is_file());
+
+    // 删除必须显式 --yes；删除后重建产物中消失
+    let no = run(&p, &["assets", "rm", "pic.png"]);
+    assert_eq!(no.status.code(), Some(2));
+    assert!(p.join("static/uploads/pic.png").is_file());
+    let del = run(&p, &["assets", "rm", "pic.png", "--yes"]);
+    assert!(del.status.success(), "{}", stderr(&del));
+    assert!(!p.join("static/uploads/pic.png").exists());
+    let b2 = run(&p, &["build", "--base-url", "https://example.com", "--no-incremental"]);
+    assert!(b2.status.success(), "{}", stderr(&b2));
+    assert!(!p.join("dist/static/uploads/pic.png").exists());
+
+    // 非法扩展名（禁 svg）、超大文件、路径穿越
+    fs::write(p.join("evil.svg"), b"<svg></svg>").unwrap();
+    let svg = run(&p, &["assets", "add", "evil.svg"]);
+    assert_eq!(svg.status.code(), Some(2));
+    assert!(stderr(&svg).contains("svg"), "{}", stderr(&svg));
+    fs::write(p.join("big.png"), vec![0u8; 5 * 1024 * 1024 + 1]).unwrap();
+    let big = run(&p, &["assets", "add", "big.png"]);
+    assert_eq!(big.status.code(), Some(2));
+    assert!(stderr(&big).contains("过大"), "{}", stderr(&big));
+    let trav = run(&p, &["assets", "rm", "../blog.toml", "--yes"]);
+    assert_eq!(trav.status.code(), Some(2));
+    assert!(p.join("blog.toml").is_file());
+    fs::remove_dir_all(&p).unwrap();
+}
+
+#[test]
+fn publish_recipes_example_registry_and_dry_run() {
+    let p = setup("recipes");
+    let r = project_root();
+    copy_dir(&r.join("examples"), &p.join("examples"));
+    fs::copy(r.join("examples/publish-targets.toml"), p.join("publish-targets.toml")).unwrap();
+
+    let b = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let digest = field(&stdout(&b), "digest").unwrap();
+
+    let doctor = run(&p, &["doctor", "--json"]);
+    assert!(doctor.status.success(), "{}", stderr(&doctor));
+    for t in ["github-pages", "netlify", "s3"] {
+        assert!(stdout(&doctor).contains(&format!("\"name\":\"{}\"", t)), "{}", stdout(&doctor));
+        let dry = run(&p, &["publish", "--target", t, "--dry-run", "--json"]);
+        assert!(dry.status.success(), "{}: {}", t, stderr(&dry));
+        let dj = stdout(&dry);
+        assert!(dj.contains("\"dry_run\":true") && dj.contains(&digest), "{}", dj);
+        assert!(dj.contains("\"ready\":false"), "未设 token 时预检应报缺失: {}", dj);
+        assert!(!p.join("publish").exists(), "dry-run 不得写发布目录");
+    }
+
+    for script in ["github-pages.sh", "netlify.sh", "s3.sh"] {
+        let path = p.join("examples/publishers").join(script);
+        let syntax = Command::new("bash").args(["-n", path.to_str().unwrap()]).output().unwrap();
+        assert!(syntax.status.success(), "{} 语法错误: {}", script, stderr(&syntax));
+        let dry = Command::new("sh")
+            .arg(&path).arg(p.join("dist")).arg("t")
+            .env("MARKBLOG_PUBLISH_DRY_RUN", "1")
+            .output().unwrap();
+        assert!(dry.status.success(), "{}: {}", script, stderr(&dry));
+        assert!(stdout(&dry).contains("[dry-run]"), "{}: {}", script, stdout(&dry));
+    }
+    fs::remove_dir_all(&p).unwrap();
+}
+
+#[test]
+fn markblog_wrapper_forwards_only_markblog_env() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = sandbox("wrapper-env");
+    let bin = p.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let out = p.join("docker-args.txt");
+    let fake = bin.join("docker");
+    fs::write(&fake, r#"#!/bin/sh
+case "$1 $2" in
+  "compose version") echo "Docker Compose version v2.0.0"; exit 0 ;;
+  "image inspect") exit 0 ;;
+esac
+printf '%s\n' "$@" > "$FAKE_DOCKER_OUT"
+exit 0
+"#).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    let script = project_root().join("scripts/markblog.sh");
+    let output = Command::new("bash")
+        .arg(&script)
+        .arg("--version")
+        .current_dir(&p)
+        .env("PATH", format!("{}:{}", bin.display(), old_path))
+        .env("FAKE_DOCKER_OUT", &out)
+        .env("MARKBLOG_SENTINEL", "keep-me")
+        .env("MARKBLOG_WORKSPACE", &p)
+        .env("OTHER_SECRET", "must-not-pass")
+        .output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let args = fs::read_to_string(&out).unwrap();
+    assert!(args.contains("-e\nMARKBLOG_SENTINEL\n"), "应透传 MARKBLOG_*: {}", args);
+    assert!(!args.contains("OTHER_SECRET"), "非 MARKBLOG_* 不得透传: {}", args);
+    assert!(!args.contains("MARKBLOG_WORKSPACE"), "compose 自己使用 WORKSPACE，不透传 -e: {}", args);
+    assert!(args.contains("compose\nrun\n--rm\n"), "{}", args);
+    assert!(args.contains("cli\n--version"), "{}", args);
+    fs::remove_dir_all(&p).unwrap();
+}
+
+/// P1-6 / M4 全链路：草稿 → 预览 → 构建 → verify → dry-run → 发布 → 篡改拦截。
+#[test]
+fn cli_full_chain_draft_to_publish() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    let p = setup("full-chain");
+    let new = run(&p, &["new", "chain-post"]);
+    assert!(new.status.success(), "{}", stderr(&new));
+    let list = run(&p, &["list", "--json"]);
+    assert!(stdout(&list).contains("\"id\":\"chain-post\""), "{}", stdout(&list));
+    let post = fs::read_dir(p.join("posts")).unwrap().flatten().map(|e| e.path())
+        .find(|f| f.file_name().unwrap().to_string_lossy().ends_with("-chain-post.md"))
+        .expect("应生成 chain-post 文件");
+
+    // 1) 预览（serve，含草稿）
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_markblog"))
+        .current_dir(&p)
+        .args(["serve", "--port", &port.to_string()])
+        .stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().unwrap();
+    let mut preview_ok = false;
+    for _ in 0..50 {
+        if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
+            s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            let _ = s.write_all(b"GET /posts/chain-post.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            let text = String::from_utf8_lossy(&buf);
+            if text.starts_with("HTTP/1.1 200 OK") && text.contains("chain-post") {
+                preview_ok = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(preview_ok, "serve 预览应包含草稿文章");
+
+    // 2) 正式 build 不含草稿（digest 回到默认基线）
+    let b = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    assert!(!p.join("dist/posts/chain-post.html").exists(), "草稿不得进入正式产物");
+    let d0 = field(&stdout(&b), "digest").unwrap();
+    assert_eq!(d0, "d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2");
+
+    // 3) 改为发布态后重新构建并严格 verify
+    let raw = fs::read_to_string(&post).unwrap();
+    assert!(raw.contains("draft = true"));
+    fs::write(&post, raw.replace("draft = true", "draft = false")).unwrap();
+    let b = run(&p, &["build", "--base-url", "https://example.com", "--json"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    assert!(p.join("dist/posts/chain-post.html").is_file());
+    let digest = field(&stdout(&b), "digest").unwrap();
+    assert_ne!(digest, d0);
+    let v = run(&p, &["verify", "--base-url", "https://example.com"]);
+    assert!(v.status.success(), "{}", stderr(&v));
+    assert!(stdout(&v).contains(&digest));
+
+    // 4) dry-run 预演 → 真正发布
+    let dry = run(&p, &["publish", "--target", "dist", "--dry-run", "--json"]);
+    assert!(dry.status.success(), "{}", stderr(&dry));
+    assert!(stdout(&dry).contains("\"dry_run\":true") && stdout(&dry).contains(&digest));
+    let pubr = run(&p, &["publish", "--target", "dist", "--json"]);
+    assert!(pubr.status.success(), "{}", stderr(&pubr));
+    assert_eq!(snapshot(&p.join("publish/dist")), snapshot(&p.join("dist")),
+        "发布目录与 dist/ 应逐字节一致");
+    assert!(stdout(&pubr).contains(&digest));
+
+    // 5) 篡改产物后发布失败（退出码 3），已发布目录不动
+    let before = snapshot(&p.join("publish/dist"));
+    fs::write(p.join("dist/index.html"), "tampered").unwrap();
+    let bad = run(&p, &["publish", "--target", "dist"]);
+    assert_eq!(bad.status.code(), Some(3), "{}", stderr(&bad));
+    assert_eq!(snapshot(&p.join("publish/dist")), before);
+    fs::remove_dir_all(&p).unwrap();
+}

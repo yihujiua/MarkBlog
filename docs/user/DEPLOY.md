@@ -39,6 +39,8 @@ verify 不通过绝不调用适配器，也绝不复制任何文件。
 
 ## 远程发布目标（E7）
 
+三份可参考配方（GitHub Pages / Netlify / S3）与环境变量说明见 [PUBLISH.md](PUBLISH.md)。
+
 在站点根目录创建 `publish-targets.toml`（不入库）：
 
 ```toml

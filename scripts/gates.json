@@ -8,7 +8,9 @@
       "desc": "cargo test：单元 + CLI 集成测试全绿",
       "tests": ["gate_registry_is_wired_and_unique", "scaffold_embedded_assets_match_repo",
         "config_set_writes_and_validates", "init_scaffolds_buildable_site",
-        "list_show_delete_and_validate_cli", "config_set_changes_built_output"],
+        "list_show_delete_and_validate_cli", "config_set_changes_built_output",
+        "assets_cli_manages_uploads_and_builds", "publish_recipes_example_registry_and_dry_run",
+        "markblog_wrapper_forwards_only_markblog_env", "cli_full_chain_draft_to_publish"],
       "doc": "§8.1"
     },
     {
@@ -21,14 +23,14 @@
       "id": "G-VERIFY",
       "desc": "部署前对即将上传的目录再校验一次，产出 verify-report.json",
       "tests": ["verify_detects_manifest_mismatch", "verify_default_is_strict_on_local_artifacts",
-        "remote_publish_target_over_cli"],
+        "remote_publish_target_over_cli", "cli_full_chain_draft_to_publish"],
       "doc": "G7"
     },
     {
       "id": "G-IDENTITY",
       "desc": "build-report 与 verify-report 的 digest 一致",
       "tests": ["build_and_verify_share_one_digest", "content_and_publish_flow_cli",
-        "remote_publish_target_over_cli"],
+        "remote_publish_target_over_cli", "cli_full_chain_draft_to_publish"],
       "doc": "6.1 保持不变的契约"
     },
     {

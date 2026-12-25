@@ -7,6 +7,7 @@
 - [CONTENT.md](user/CONTENT.md)：文章格式与内容命令
 - [CONFIG.md](user/CONFIG.md)：配置字段与 `config` 命令
 - [DEPLOY.md](user/DEPLOY.md)：构建、校验、发布与回退
+- [PUBLISH.md](user/PUBLISH.md)：远程发布配方（GitHub Pages / Netlify / S3）
 - [DOCKER.md](user/DOCKER.md)：容器环境、缓存卷与清理
 - [EMACS.md](user/EMACS.md)：Emacs 适配（单文件零依赖包、命令与键位）
 

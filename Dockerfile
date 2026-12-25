@@ -4,12 +4,17 @@ ARG RUST_IMAGE=rust:1.85-bookworm
 FROM ${RUST_IMAGE} AS dev
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 markblog \
+    && useradd --uid 1000 --gid 1000 --create-home markblog \
+    && mkdir -p /cargo/registry /cargo/git /workspace/target \
+    && chown -R markblog:markblog /cargo /workspace
 WORKDIR /workspace
 ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/workspace/target
+USER markblog
 
 FROM dev AS builder
-COPY . .
+COPY --chown=markblog:markblog . .
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim AS runtime

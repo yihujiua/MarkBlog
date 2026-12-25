@@ -105,5 +105,24 @@
       (setq markblog-command orig)
       (delete-directory root t))))
 
+(ert-deftest markblog-test-assets-add-inserts-reference ()
+  (let* ((root (markblog-test--temp-dir))
+         (fake (expand-file-name "fake.sh" root))
+         (orig markblog-command))
+    (markblog-test--write (expand-file-name "blog.toml" root) "title = \"X\"\n")
+    (markblog-test--write
+     fake
+     "#!/bin/sh\nprintf '{\"id\":\"pic.png\",\"file\":\"static/uploads/pic.png\",\"size\":3,\"markdown\":\"![pic](/static/uploads/pic.png)\"}\\n'\n"
+     t)
+    (unwind-protect
+        (let ((markblog-command (list "sh" fake))
+              (default-directory root))
+          (with-temp-buffer
+            (insert "# 标题\n\n")
+            (markblog-assets-add "pic.png")
+            (should (string-match-p "!\\[pic\\](/static/uploads/pic.png)" (buffer-string)))))
+      (setq markblog-command orig)
+      (delete-directory root t))))
+
 (require 'markblog)
 ;;; markblog-test.el ends here

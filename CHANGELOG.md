@@ -11,8 +11,39 @@
 
 ## [Unreleased]
 
-下一阶段 `v0.7.0`（P1-A）对应 CLI 创作与发布闭环完善（资源管理、配置/发布预检增强、Emacs 进阶适配），
-见 `docs/ITERATION_PLAN.md`；本小节暂无待发布变更。
+P1-A/P1-B 已并入 `v0.7.0` 交付；下一阶段待定（原 M3 余下扩展点 E3–E6/E8 需真实需求触发），见 `docs/ITERATION_PLAN.md`。
+
+## [0.7.0] - 2026-12-25
+
+**CLI 创作与发布闭环 + Emacs 资源插入 + 远程发布配方**。**默认输入 digest 与 v0.1.0 逐字节一致**——
+`dist` 上线态 16 文件 / 106 链接 / `d06d4ef2…` 未变。
+
+### Added
+
+- `assets add/list/rm` CLI：图片/静态资源落到 `static/uploads/`；白名单扩展名（png/jpg/jpeg/webp/gif，禁 svg）、
+  5MB 上限、拒绝路径穿越、暂存→rename 原子写、同名不同内容自动追加内容哈希后缀；`assets add` 按当前
+  `base_path` 输出可直接粘贴的 Markdown 引用；`assets rm <id>` 必须 `--yes`。
+- Emacs `markblog-assets-add`（绑定 `C-c C-i` / 菜单 `i`）：调用 `assets add --json` 并在光标处插入引用；
+  ERT 测试扩充到 8/8。
+- E7 发布配方产品化：`examples/publish-targets.toml` 与 `examples/publishers/{github-pages,netlify,s3}.sh`，
+  三份配方支持 `MARKBLOG_PUBLISH_DRY_RUN=1` 无网络干跑，凭据只读 `MARKBLOG_*` 环境变量并在脚本内映射到对应 CLI；
+  新增 `docs/user/PUBLISH.md`。
+- P1-6 全链路回归 `cli_full_chain_draft_to_publish`：草稿 → `serve` 预览 → 正式 build 排除草稿 → 发布态构建 →
+  严格 verify → publish dry-run → local-copy 发布 → 发布目录逐字节一致 → 篡改后发布退出码 3 且已发布目录不动。
+- 白名单透传回归 `markblog_wrapper_forwards_only_markblog_env`：用假 docker 断言 `scripts/markblog.sh` 只透传
+  `MARKBLOG_*`，不透传 `OTHER_SECRET` 与 `MARKBLOG_WORKSPACE`。
+
+### Fixed
+
+- Docker `dev` 阶段改为非 root（UID/GID 1000，预建并 chown `/cargo` 与 `/workspace/target`），
+  避免 `env.sh test` / `env.sh ci` 在仓库工作区写出 root 属主的 `dist/` 等产物；旧 root 属主缓存卷需
+  `scripts/env.sh purge` 重建一次。
+- `scripts/check_docs.py` 忽略行内代码/代码块中的示例链接，避免文档示例被误判为坏链。
+
+### 验收
+
+`cargo test` **33/33**（15 单测 + 18 CLI）、`scripts/ci.sh` **8 步全绿**、零警告、`scripts/test_emacs.sh` **8/8**；
+`scripts/env_smoke.sh` 在 Docker 29.10.1 + Compose 5.8.1 上 **ENV SMOKE OK**；默认 digest 仍 `d06d4ef2…`。
 
 ## [0.6.0] - 2026-12-25
 

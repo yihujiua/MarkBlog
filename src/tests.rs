@@ -269,11 +269,12 @@ fn docs_entries_embed_required_docs() {
         include_str!("../docs/user/DEPLOY.md"),
         include_str!("../docs/user/DOCKER.md"),
         include_str!("../docs/user/EMACS.md"),
+        include_str!("../docs/user/PUBLISH.md"),
     ];
     assert!(docs.iter().all(|d| !d.trim().is_empty()), "必需文档不得为空");
     for cmd in ["markblog init", "markblog new", "markblog list", "markblog show",
-                "markblog edit", "markblog delete", "markblog validate", "markblog config",
-                "markblog build", "markblog verify", "markblog serve", "markblog publish",
+                "markblog edit", "markblog delete", "markblog validate", "markblog assets",
+                "markblog config", "markblog build", "markblog verify", "markblog serve", "markblog publish",
                 "markblog doctor", "markblog clean", "markblog --version"] {
         assert!(docs[0].contains(cmd), "README 缺少命令说明: {}", cmd);
     }

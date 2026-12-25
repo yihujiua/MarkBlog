@@ -41,11 +41,12 @@ Emacs 运行在宿主机，所有操作通过 `markblog` 命令 / `scripts/markb
 | `markblog-preview-start` / `markblog-preview-stop` | 启动/停止 `serve` 预览并打开浏览器 |
 | `markblog-publish` | 先 `publish --dry-run` 展示摘要并确认，再真正发布；目标来自 `doctor --json` |
 | `markblog-config-get` / `markblog-config-set` | 读取配置；修改前显示 `--dry-run` diff 并确认 |
+| `markblog-assets-add` | 选择图片上传到 `static/uploads/` 并在光标处插入 Markdown 引用 |
 | `markblog-validate-buffer` | 校验当前 buffer（`markblog-validate-on-save` 可保存时自动校验） |
 | `markblog-doctor` | 诊断版本、配置、主题、i18n、发布目标就绪 |
 | `markblog-menu` | 菜单（内置 `transient` 可用时显示面板，否则退回 `completing-read`） |
 
-`markblog-mode` 下的建议键位：`C-c C-b` build、`C-c C-v` verify、`C-c C-p` 启动预览、`C-c C-k` 停止预览、`C-c C-u` publish、`C-c C-t` 校验 buffer、`C-c C-m` 菜单。
+`markblog-mode` 下的建议键位：`C-c C-b` build、`C-c C-v` verify、`C-c C-p` 启动预览、`C-c C-k` 停止预览、`C-c C-u` publish、`C-c C-i` 插入图片资源、`C-c C-t` 校验 buffer、`C-c C-m` 菜单。
 
 ## 无外部包的 ERT 回归
 

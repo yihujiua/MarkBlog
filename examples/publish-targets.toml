@@ -1,0 +1,18 @@
+# markblog 发布目标示例（复制到站点根目录并改名为 publish-targets.toml；该文件不入库）
+# 配方脚本位于 examples/publishers/；若站点不在本仓库根目录，请把脚本复制到站点内并调整 args 路径。
+contract_version = "1"
+
+[targets.github-pages]
+adapter = "command"
+command = "sh"
+args = ["examples/publishers/github-pages.sh", "{dir}", "{target}"]
+
+[targets.netlify]
+adapter = "command"
+command = "sh"
+args = ["examples/publishers/netlify.sh", "{dir}", "{target}"]
+
+[targets.s3]
+adapter = "command"
+command = "sh"
+args = ["examples/publishers/s3.sh", "{dir}", "{target}"]

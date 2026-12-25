@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+mod assets;
 mod build;
 mod config;
 mod content;
@@ -33,6 +34,9 @@ fn usage() {
          \x20 markblog edit <id>                     用 $EDITOR/$VISUAL 打开文章\n\
          \x20 markblog delete <id> --yes             删除文章（必须显式 --yes）\n\
          \x20 markblog validate <file> [--json]      只校验 frontmatter/内容，不构建\n\
+         \x20 markblog assets add <file> [--json]    复制图片到 static/uploads/ 并打印 Markdown 引用\n\
+         \x20 markblog assets list [--json]          列出 static/uploads/ 资源\n\
+         \x20 markblog assets rm <id> --yes          删除资源（必须显式 --yes）\n\
          \x20 markblog config list [--json]          列出配置生效值、类型与来源层\n\
          \x20 markblog config get <key>              读取单个配置生效值\n\
          \x20 markblog config set <key> <value> [--dry-run]\n\
@@ -358,6 +362,41 @@ fn run() -> Result<(), CliErr> {
                     }
                     return Err(CliErr::new(2, e));
                 }
+            }
+        }
+        "assets" => {
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("list");
+            match sub {
+                "add" => {
+                    check_flags(&args[2..], &[], &["--json"])?;
+                    let file = args.get(2).ok_or_else(|| CliErr::new(2, "用法: markblog assets add <file> [--json]"))?;
+                    let path = if Path::new(file).is_absolute() { PathBuf::from(file) } else { root.join(file) };
+                    let added = assets::add(&root, &path).map_err(|e| CliErr::new(2, e))?;
+                    if has(&args, "--json") {
+                        println!("{}", added.to_json());
+                    } else {
+                        println!("已添加资源: {}", added.file);
+                        println!("Markdown: {}", added.markdown);
+                    }
+                }
+                "list" => {
+                    check_flags(&args[2..], &[], &["--json"])?;
+                    if has(&args, "--json") {
+                        println!("{}", assets::list_json(&root)?);
+                    } else {
+                        print!("{}", assets::list_human(&root)?);
+                    }
+                }
+                "rm" => {
+                    check_flags(&args[2..], &[], &["--yes"])?;
+                    let id = args.get(2).ok_or_else(|| CliErr::new(2, "用法: markblog assets rm <id> --yes"))?;
+                    if !has(&args, "--yes") {
+                        return Err(CliErr::new(2, "删除资源必须显式加 --yes 确认（不可恢复）"));
+                    }
+                    assets::remove(&root, id).map_err(|e| CliErr::new(2, e))?;
+                    println!("已删除资源: {}", id);
+                }
+                other => return Err(CliErr::new(2, format!("未知 assets 子命令: {}（可用 add|list|rm）", other))),
             }
         }
         "config" => {

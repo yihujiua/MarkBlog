@@ -10,7 +10,7 @@
 | 项 | 值 |
 | --- | --- |
 | 文档版本 | v2.1（执行稿 · 纯 CLI + Docker Engine / Compose v2 + Emacs 适配） |
-| 状态 | 待执行 |
+| 状态 | **P0 `v0.6.0` 已发布；P1-A/P1-B 合并收口为 `v0.7.0` 已发布**（发布配方先于原排期并入；余下 P2 见 §6） |
 | 起始基线 | `v0.5.0`（`Cargo.toml` 0.5.0；默认输入 `dist` digest `d06d4ef2…`；当前 52 测试 / 7 门禁，其中 API 与 UI 资产测试将在 P0-0 移除或替换） |
 | 环境前提 | 宿主机仅需 Docker Engine + Compose v2（CLI）；Rust/Python3/git 只在 `dev` 镜像里，`runtime` 镜像只含 `markblog` 二进制 |
 | 依据 | 产品复盘结论；用户环境约束（干净宿主机 / 用完即删 / 只留缓存 / 纯 CLI） |

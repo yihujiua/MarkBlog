@@ -47,6 +47,9 @@ MARKBLOG_WORKSPACE="$HOME/myblog" docker compose run --rm -p 127.0.0.1:8080:8080
 | `markblog edit <id>` | 用 `$EDITOR` / `$VISUAL` 打开文章 |
 | `markblog delete <id> --yes` | 删除文章（必须显式 `--yes`） |
 | `markblog validate <file> [--json]` | 只校验 frontmatter / 内容，不构建（保存钩子/编辑器用） |
+| `markblog assets add <file> [--json]` | 复制图片到 `static/uploads/` 并打印 Markdown 引用（白名单扩展名、5MB 上限） |
+| `markblog assets list [--json]` | 列出 `static/uploads/` 资源 |
+| `markblog assets rm <id> --yes` | 删除资源（必须显式 `--yes`） |
 | `markblog config list [--json]` | 列出配置生效值、类型与来源层 |
 | `markblog config get <key>` | 读取单个配置生效值 |
 | `markblog config set <key> <value> [--dry-run]` | 校验后原子写 `blog.toml`；`--dry-run` 只打印 diff |
@@ -96,7 +99,7 @@ draft = true
 `title` / `description` / `author` / `base_url` / `language` / `page_size` / `theme` / `utc_offset`，由 `CONFIG_SCHEMA` 统一声明、校验并驱动增量缓存键。
 用 `markblog config list/get/set` 查看或修改；优先级：`默认值 < blog.toml < CLI --base-url`。
 `theme` 指向 `themes/<name>/`，逐文件回退到根目录模板/静态资源；`language` 决定加载 `i18n/<language>.toml`。
-更多说明见 [docs/user/CONFIG.md](docs/user/CONFIG.md)。
+更多说明见 [docs/user/CONFIG.md](docs/user/CONFIG.md)；远程发布配方见 [docs/user/PUBLISH.md](docs/user/PUBLISH.md)。
 
 ## 环境与工具链（Docker-only）
 

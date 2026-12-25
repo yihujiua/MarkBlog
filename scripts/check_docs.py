@@ -19,6 +19,7 @@ REQUIRED = [
     "docs/user/DEPLOY.md",
     "docs/user/DOCKER.md",
     "docs/user/EMACS.md",
+    "docs/user/PUBLISH.md",
 ]
 for rel in REQUIRED:
     assert (ROOT / rel).is_file(), "缺少文档: " + rel
@@ -27,7 +28,7 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 QUICK = (ROOT / "docs/user/QUICKSTART.md").read_text(encoding="utf-8")
 
 # 1) README 覆盖完整纯 CLI 命令面（与 scripts/check_cli_surface.py 的清单对齐）
-commands = ["init", "new", "list", "show", "edit", "delete", "validate", "config",
+commands = ["init", "new", "list", "show", "edit", "delete", "validate", "assets", "config",
             "build", "verify", "serve", "publish", "doctor", "clean", "--version"]
 for cmd in commands:
     assert f"markblog {cmd}" in README, f"README 缺少命令说明: markblog {cmd}"
@@ -54,7 +55,10 @@ for f in user_docs:
 link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 for f in user_docs:
     text = f.read_text(encoding="utf-8")
-    for raw in link_re.findall(text):
+    # 忽略代码块/行内代码里的示例链接，只校验真实 Markdown 链接
+    scan = re.sub(r"```.*?```", "", text, flags=re.S)
+    scan = re.sub(r"`[^`\n]*`", "", scan)
+    for raw in link_re.findall(scan):
         target = raw.strip().strip("<>").split()[0]
         if re.match(r"^[a-z]+:", target, re.I) or target.startswith("#"):
             continue

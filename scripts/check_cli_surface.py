@@ -31,7 +31,7 @@ for f in sorted(SRC.glob("*.rs")):
 # 2) help/usage 必须覆盖纯 CLI 命令面
 main = (SRC / "main.rs").read_text(encoding="utf-8")
 assert "fn usage" in main, "src/main.rs 缺少 usage()"
-required = ["init", "new", "list", "show", "edit", "delete", "validate", "config",
+required = ["init", "new", "list", "show", "edit", "delete", "validate", "assets", "config",
             "build", "verify", "serve", "publish", "doctor", "clean", "help", "--version"]
 for cmd in required:
     assert f"markblog {cmd}" in main, f"usage() 未列出命令: markblog {cmd}"
