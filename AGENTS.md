@@ -25,7 +25,7 @@ bash scripts/demo.sh                    # builds example demo into ignored demo/
 
 ## Hard invariants (tests/CI lock these)
 
-- Default input (`posts/` 2 published posts + repo `blog.toml` + `--base-url https://example.com`) MUST keep digest `d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2`. Do not edit root `blog.toml`, `posts/`, `templates/`, `static/`, `i18n/`, `themes/` for experiments; tests copy them into temp sandboxes.
+- Digest compatibility fixture: `tests/fixtures/v010-site/` (snapshot of old posts/blog.toml/templates/static/i18n) MUST keep digest `d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2` under `--base-url https://example.com`; `tests/cli.rs::setup()` builds from this fixture. Real `posts/` are blog content and may change freely; don't use root `blog.toml`/`templates/`/`static/`/`i18n/`/`themes/` for experiments (tests copy fixtures into temp sandboxes).
 - Pure CLI only: no `/api/`, `control/`, `ui-overrides.json`, task queue, web UI, node/npm/CDN, tokio, DB. `scripts/check_cli_surface.py` fails on residue (`G-CLI-SURFACE`).
 - Keep 3 crates only (`pulldown-cmark`, `serde`, `toml`). Preview `serve` writes `preview/` (drafts, local URL) and never touches `dist/`; never publish `preview/`.
 - Exit codes: `0` ok, `1` runtime/adapter, `2` input/config error, `3` precondition/verify/contract, `4` unregistered publish target. Every `main.rs` command with flags calls `check_flags(...)`; add new flags to both parsing and whitelist.

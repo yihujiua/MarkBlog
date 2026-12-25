@@ -24,13 +24,16 @@ fn copy_dir(src: &Path, dst: &Path) {
     }
 }
 
+/// 测试夹具：与真实博客 `posts/` 解耦的 v0.1.0 输入快照（digest 兼容基线在这里锁定）。
 fn setup(tag: &str) -> PathBuf {
     let p = sandbox(tag);
     let r = project_root();
-    for d in ["templates", "static", "posts", "i18n", "themes"] {
-        copy_dir(&r.join(d), &p.join(d));
+    let fixture = r.join("tests/fixtures/v010-site");
+    for d in ["templates", "static", "posts", "i18n"] {
+        copy_dir(&fixture.join(d), &p.join(d));
     }
-    fs::copy(r.join("blog.toml"), p.join("blog.toml")).unwrap();
+    copy_dir(&r.join("themes"), &p.join("themes"));
+    fs::copy(fixture.join("blog.toml"), p.join("blog.toml")).unwrap();
     fs::copy(r.join("Cargo.toml"), p.join("Cargo.toml")).unwrap();
     p
 }

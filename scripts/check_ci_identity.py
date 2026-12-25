@@ -20,9 +20,7 @@ ids = {"build-report": b["digest"], "verify-report": v["digest"], "manifest": m[
 assert len(set(ids.values())) == 1, ("CI 入口身份链断裂", ids)
 d = b["digest"]
 assert m["base_url"] == BASE, ("产物 base_url 与 CI 入口不一致", m["base_url"], BASE)
-# §6.2 兼容承诺：默认部署地址下，产物字节必须与 v0.1.0 基线一致
-if BASE == "https://example.com":
-    assert d == "d06d4ef239722d21bcd99c931e82f8cc8f76a34025e6cd00f129b218397294c2", \
-        "v0.1.0 digest 兼容承诺被打破: " + d
+# §6.2 兼容承诺（d06d4ef2…）由 G-TEST 的 v010_digest_is_preserved 在
+# tests/fixtures/v010-site 固定夹具上断言；这里只校验 CI 入口自身身份链一致。
 print("entry=ci | digest: %s | files: %s | links: %s | base: %s"
       % (d, v["files"], v["links"], BASE))

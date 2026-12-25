@@ -11,6 +11,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 博客文章重写为 markblog 项目系列：8 篇已发布（架构、入门、写作与资源、配置命令、主题/i18n、构建发布与 GitHub Pages、Docker 环境、Emacs 集成）+ 1 篇草稿（治理与路线图）；删除旧示例文章。
+- digest 兼容基线迁移到 `tests/fixtures/v010-site/` 固定夹具（旧 posts/blog.toml/templates/static/i18n 快照）；
+  `tests/cli.rs::setup()` 从夹具构建沙盒，`G-CI-IDENTITY` 不再硬编码真实博客 digest（`d06d4ef2…` 由 G-TEST 在夹具上回归）。
+
 ### Added
 
 - GitHub Pages 自动部署工作流 `.github/workflows/pages.yml`：push `main` / 手动触发，按仓库名自动计算项目页/主页

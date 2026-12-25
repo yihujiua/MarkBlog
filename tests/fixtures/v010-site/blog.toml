@@ -1,0 +1,10 @@
+title = "顶层视野"
+description = "用 Rust 与 Markdown 构建的最小博客系统"
+author = "binglinli"
+# RSS / sitemap 的绝对地址：build --base-url 可覆盖，serve 自动改用 127.0.0.1:<port>
+base_url = "http://localhost:8080"
+language = "zh-CN"
+# 本地时区偏移：决定 new 生成的日期与页脚年份（系统时区 API 不跨平台，用配置固定下来）
+utc_offset = "+08:00"
+# 首页每页文章数；超出部分生成 page/N.html，归档页按年份聚合
+page_size = 10

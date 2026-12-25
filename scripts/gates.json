@@ -42,7 +42,7 @@
     },
     {
       "id": "G-CI-IDENTITY",
-      "desc": "CI 入口身份链：三处 digest 一致、manifest.base_url 对齐、默认 BASE 锁定 v0.1.0 兼容 digest",
+      "desc": "CI 入口身份链：三处 digest 一致、manifest.base_url 对齐（v0.1.0 digest 兼容由 G-TEST 夹具回归锁定）",
       "tests": ["v010_digest_is_preserved", "build_and_verify_share_one_digest"],
       "doc": "G7"
     },

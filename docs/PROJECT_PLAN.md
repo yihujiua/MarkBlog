@@ -32,6 +32,7 @@
 | v1.0-r7 | 2026-12-23 | 记录 M2 退出条件执行与 `v0.3.0` 发布、A18 写路径决断、§11.4、覆盖链报告可读与 G2 100% 覆盖、§8.1 测试统计刷新；文档版本不变，产品边界与路线不改 |
 | v1.0-r8 | 2026-12-23 | 记录写路径收口与 `v0.4.0` 发布：A19 优先级契约（测试先行）、A20 内容 PUT 字段级覆盖、§11.5；版本路线顺延（扩展体系 → `v0.5.0`、发布编排 → `v0.6.0`）；产品边界不扩，501 收口 |
 | v1.0-r9 | 2026-12-23 | 记录 E7 远程发布目标与 `v0.5.0` 发布：A21 注册表 + `Publisher` 接缝（测试先行）、§11.6、§3.1 E7 行与 §7 路线刷新、§8.1 统计刷新；未注册目标仍 501；产品边界不扩 |
+| v1.0-r12 | 2026-12-25 | 博客文章重写为 markblog 项目系列（8 篇已发布 + 1 篇草稿）；digest 兼容基线迁移到 `tests/fixtures/v010-site` 夹具，CI 身份门禁不再锁真实文章 digest（由 G-TEST 夹具回归负责）；`G-CI-IDENTITY` 描述同步 |
 | v1.0-r11 | 2026-12-25 | 交付 `v0.7.0`：`assets add/list/rm`、Emacs `markblog-assets-add`、E7 发布配方（GitHub Pages/Netlify/S3）、全链路 CLI 回归；P1-A/P1-B 合并收口；Docker dev 镜像非 root 修复；`cargo test` 33/33、Emacs ERT 8/8、8 门禁 / 26 注册测试名 |
 | v1.0-r10 | 2026-12-25 | **A23：产品只保留纯 CLI 入口**——撤回控制面后端 API、网页 UI、`ui-overrides.json` 覆盖层与任务模型；新增 `init/list/show/edit/delete/validate/config/publish/doctor` 等 CLI 命令；Docker Engine + Compose v2 为唯一前置依赖（容器用完即删、只留缓存卷）；门禁改为 `G-CLI-SURFACE` / `G-DOCS` / `G-META` 等 8 道；P0/P1 执行排期与验收见 `docs/ITERATION_PLAN.md` |
 
@@ -354,7 +355,7 @@
 | `site_vars` 手拼配置字段 | 配置 schema 的"影响范围"生成缓存键 | 增量命中/失效行为不回归 |
 | `verify::check` 只能本地调用 | 保持纯函数，UI/API/CI 三处调用同一实现 | 报告结构不变，可加字段不可改字段 |
 
-**兼容承诺**：`v0.2.0` 完成接缝抽象时，用同一份输入（现有 3 篇文章 + 现有配置）跑出的 `digest` 必须与 `v0.1.0` 的 `d06d4ef2…` 一致（在相同 `--base-url https://example.com` 下）。这是一条可执行的回归断言，不是口号。
+**兼容承诺**：`v0.2.0` 完成接缝抽象时，用同一份输入跑出的 `digest` 必须与 `v0.1.0` 的 `d06d4ef2…` 一致（在相同 `--base-url https://example.com` 下）。该输入自 v0.7.x 起固定为 `tests/fixtures/v010-site/` 夹具快照（旧文章 + 旧配置/模板/静态/i18n），与真实博客 `posts/` 解耦；这是一条可执行的回归断言，不是口号。
 
 ---
 
@@ -434,8 +435,8 @@ Rust 端注入版本/档位；五页导航、schema 驱动表单（分组：内�
 
 ### 8.1 测试分层
 
-**v0.7.0（A23 纯 CLI 收口 + P1 闭环）现状**：`cargo test` 33/33（15 单测 + 18 CLI）；`scripts/ci.sh` 8 步；8 门禁 / 26 注册测试名；
-默认 digest 仍为 `d06d4ef2…`；控制面 API/网页 UI/覆盖层/任务模型已移除；Emacs ERT 8/8（`emacs -Q`，`scripts/test_emacs.sh`）；
+**v0.7.0（A23 纯 CLI 收口 + P1 闭环）现状**：`cargo test` 34/34（15 单测 + 19 CLI）；`scripts/ci.sh` 8 步；8 门禁 / 27 注册测试名；
+`v0.1.0` digest `d06d4ef2…` 兼容由 `tests/fixtures/v010-site` 夹具锁定（真实博客文章已重写为 8+1 篇项目系列）；控制面 API/网页 UI/覆盖层/任务模型已移除；Emacs ERT 8/8（`emacs -Q`，`scripts/test_emacs.sh`）；
 `scripts/env_smoke.sh` 在 Docker 上 `ENV SMOKE OK`。
 以下早期 API/UI 测试统计为历史记录。
 
