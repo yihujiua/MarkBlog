@@ -720,3 +720,38 @@ fn cli_full_chain_draft_to_publish() {
     assert_eq!(snapshot(&p.join("publish/dist")), before);
     fs::remove_dir_all(&p).unwrap();
 }
+
+/// GitHub Pages 项目页子路径部署：Markdown 正文里的根相对链接/图片自动补 base_path，
+/// 已带前缀的不重复添加，外链不变。
+#[test]
+fn subpath_build_rewrites_markdown_root_links() {
+    let p = setup("subpath-md");
+    fs::write(p.join("pic.png"), b"fake-png").unwrap();
+    let add = run(&p, &["assets", "add", "pic.png"]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    // 配置仍是 localhost（base_path 为空），assets add 输出 /static/uploads/pic.png
+    assert!(stdout(&add).contains("(/static/uploads/pic.png)"), "{}", stdout(&add));
+    fs::write(p.join("posts/2026-12-23-link-test.md"), r#"+++
+title = "Link Test"
+date = "2026-12-23"
+description = "subpath links"
+tags = ["test"]
+draft = false
++++
+
+![pic](/static/uploads/pic.png)
+
+[archive](/archive/) and [pre](/blog/posts/why-static.html) and [ext](https://example.com/x)
+"#).unwrap();
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let html = fs::read_to_string(p.join("dist/posts/link-test.html")).unwrap();
+    assert!(html.contains("src=\"/blog/static/uploads/pic.png\""), "{}", html);
+    assert!(html.contains("href=\"/blog/archive/\""), "{}", html);
+    assert!(!html.contains("href=\"/blog/blog/"), "已带前缀的不应重复添加: {}", html);
+    assert!(html.contains("href=\"https://example.com/x\""), "外链不得改写: {}", html);
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+    fs::remove_dir_all(&p).unwrap();
+}

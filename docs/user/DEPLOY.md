@@ -1,5 +1,16 @@
 # 构建、校验与发布
 
+
+## GitHub Pages 自动部署
+
+仓库自带 `.github/workflows/pages.yml`：push `main`（或手动 `workflow_dispatch`）时，自动计算 Pages 地址并运行全部 8 道门禁，然后把 `dist/` 作为 Pages artifact 部署。
+
+- 项目页地址：`https://<owner>.github.io/<repo>/`（用户主页仓库 `<owner>.github.io` 则是根路径）；工作流会按仓库名自动计算 `--base-url`，不需要把 Pages 地址写死进 `blog.toml`
+- 首次使用需在仓库 **Settings → Pages** 把 **Source** 设为 **GitHub Actions**（或通过 Pages API 设置 `build_type=workflow`）
+- 子路径下的 Markdown / 图片链接：构建期会自动给正文里的站内根相对链接（`/posts/x.html`、`/static/uploads/x.png`）补上 `base_path` 前缀；已带前缀的不重复添加，外链不改写；默认 `base_path` 为空时产物字节不变
+- 自定义域名：把 `CNAME` 文件放到 `static/CNAME`（构建时复制到 `dist/CNAME`），并用 `markblog config set base_url https://your.domain` 固化部署地址
+- 通过 Actions artifact 部署不会经过 Jekyll，不需要额外放 `.nojekyll`；若改为推送 `gh-pages` 分支，请在 `dist/` 根放空 `.nojekyll`
+
 ## 标准流程
 
 ```bash

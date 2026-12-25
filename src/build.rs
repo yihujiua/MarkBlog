@@ -99,6 +99,55 @@ fn list_item(p: &Post, bp: &str) -> String {
     )
 }
 
+
+/// Markdown 正文里写在源文件中的根相对链接（`/posts/x.html`、`/static/uploads/x.png`）
+/// 在子路径部署（如 GitHub Pages 项目页 `/MarkBlog/`）时必须补上 base_path 前缀。
+/// 只处理 href/src 的 `/` 开头且非协议相对（`//`）的引用；已带前缀的不重复添加；
+/// `bp` 为空时原样返回，默认构建 digest 不变。
+fn rewrite_root_relative_links(html: &str, bp: &str) -> String {
+    if bp.is_empty() { return html.to_string(); }
+    let prefix = format!("{}/", bp);
+    let kws = ["href=\"", "src=\"", "href='", "src='"];
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0usize;
+    while i < html.len() {
+        let mut best: Option<(usize, &str, char)> = None;
+        for kw in kws {
+            if let Some(pos) = html[i..].find(kw) {
+                let abs = i + pos;
+                if best.map(|(p, _, _)| abs < p).unwrap_or(true) {
+                    let quote = kw.chars().last().unwrap();
+                    best = Some((abs, kw, quote));
+                }
+            }
+        }
+        let Some((pos, kw, quote)) = best else {
+            out.push_str(&html[i..]);
+            break;
+        };
+        out.push_str(&html[i..pos + kw.len()]);
+        let vstart = pos + kw.len();
+        if let Some(vend_rel) = html[vstart..].find(quote) {
+            let vend = vstart + vend_rel;
+            let value = &html[vstart..vend];
+            let should_prefix = value.starts_with('/')
+                && !value.starts_with("//")
+                && value != bp
+                && !value.starts_with(&prefix);
+            if should_prefix {
+                out.push_str(bp);
+            }
+            out.push_str(value);
+            out.push(quote);
+            i = vend + 1;
+        } else {
+            out.push_str(&html[vstart..]);
+            break;
+        }
+    }
+    out
+}
+
 /// 标签名 -> 文件名片段，与文章 slug 共用同一套 ASCII 规范化。
 pub fn url_tag(tag: &str) -> String {
     util::ascii_slug(tag)
@@ -397,7 +446,7 @@ pub fn build_with(root: &Path, opts: BuildOptions<'_>, ext: &Extensions) -> Resu
     for p in &posts {
         let tags = tag_links(p, &bp);
         // E2 接缝：默认实现委托 markdown_to_html，替换实现只改注册处
-        let body = r.markdown(&p.body_md);
+        let body = rewrite_root_relative_links(&r.markdown(&p.body_md), &bp);
         let v = [
             ("title", p.meta.title.as_str()),
             ("date", p.meta.date.as_str()),

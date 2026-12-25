@@ -99,7 +99,7 @@ draft = true
 `title` / `description` / `author` / `base_url` / `language` / `page_size` / `theme` / `utc_offset`，由 `CONFIG_SCHEMA` 统一声明、校验并驱动增量缓存键。
 用 `markblog config list/get/set` 查看或修改；优先级：`默认值 < blog.toml < CLI --base-url`。
 `theme` 指向 `themes/<name>/`，逐文件回退到根目录模板/静态资源；`language` 决定加载 `i18n/<language>.toml`。
-更多说明见 [docs/user/CONFIG.md](docs/user/CONFIG.md)；远程发布配方见 [docs/user/PUBLISH.md](docs/user/PUBLISH.md)。
+更多说明见 [docs/user/CONFIG.md](docs/user/CONFIG.md)；远程发布配方见 [docs/user/PUBLISH.md](docs/user/PUBLISH.md)；GitHub Pages 自动部署（含项目页子路径与 Markdown 站内链接自动补前缀）见 [docs/user/DEPLOY.md](docs/user/DEPLOY.md)。
 
 ## 环境与工具链（Docker-only）
 

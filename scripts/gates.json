@@ -10,7 +10,8 @@
         "config_set_writes_and_validates", "init_scaffolds_buildable_site",
         "list_show_delete_and_validate_cli", "config_set_changes_built_output",
         "assets_cli_manages_uploads_and_builds", "publish_recipes_example_registry_and_dry_run",
-        "markblog_wrapper_forwards_only_markblog_env", "cli_full_chain_draft_to_publish"],
+        "markblog_wrapper_forwards_only_markblog_env", "cli_full_chain_draft_to_publish",
+        "subpath_build_rewrites_markdown_root_links"],
       "doc": "§8.1"
     },
     {

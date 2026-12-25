@@ -11,6 +11,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Pages 自动部署工作流 `.github/workflows/pages.yml`：push `main` / 手动触发，按仓库名自动计算项目页/主页
+  `base_url`（`https://<owner>.github.io/<repo>/`），运行全部 8 道门禁后以 Pages artifact 部署；文档补充
+  Pages Source 配置、自定义域名 `static/CNAME` 与 `.nojekyll` 说明。
+- 子路径部署的 Markdown 链接自动补前缀：构建期对正文中的站内根相对 `href`/`src` 补 `base_path`
+  （已带前缀不重复添加、外链不改写、`base_path` 为空时产物字节不变）；新增回归
+  `subpath_build_rewrites_markdown_root_links`。`assets add` 在未配置线上 `base_url` 时生成的根相对引用
+  也能在 Pages 项目页正确工作。
+
 P1-A/P1-B 已并入 `v0.7.0` 交付；下一阶段待定（原 M3 余下扩展点 E3–E6/E8 需真实需求触发），见 `docs/ITERATION_PLAN.md`。
 
 ## [0.7.0] - 2026-12-25
