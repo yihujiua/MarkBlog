@@ -308,3 +308,44 @@ html[data-theme-mode="dark"] .theme-toggle .icon-dark { display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* 代码块高亮 token 与复制按钮（共享结构） */
+.markdown-body pre { position: relative; }
+.markdown-body pre.has-toolbar { padding-top: 40px; }
+.code-toolbar { position: absolute; top: 8px; left: 12px; right: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: none; }
+.code-lang { font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--code-tool-fg); pointer-events: none; }
+.code-copy { pointer-events: auto; padding: 4px 9px; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1; color: var(--code-btn-fg); background: var(--code-btn-bg);
+  border: 1px solid var(--code-btn-border); border-radius: 4px; cursor: pointer;
+  transition: opacity .2s ease, color .2s ease, border-color .2s ease; opacity: .8; }
+.code-copy:hover { opacity: 1; }
+.code-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.code-copy.copied { color: #4ade80; border-color: rgba(74, 222, 128, .65); opacity: 1; }
+.code-copy.copy-failed { color: #f87171; border-color: rgba(248, 113, 113, .65); opacity: 1; }
+.tok-keyword { color: var(--tok-keyword, inherit); font-weight: 600; }
+.tok-string { color: var(--tok-string, inherit); }
+.tok-comment { color: var(--tok-comment, inherit); font-style: italic; }
+.tok-number { color: var(--tok-number, inherit); }
+.tok-function { color: var(--tok-function, inherit); }
+.tok-variable { color: var(--tok-variable, inherit); }
+.tok-operator { color: var(--tok-operator, inherit); }
+.tok-macro { color: var(--tok-macro, inherit); }
+.tok-attribute { color: var(--tok-attribute, inherit); }
+.tok-section, .tok-heading { color: var(--tok-heading, inherit); font-weight: 600; }
+.tok-key { color: var(--tok-key, inherit); }
+
+/* console 主题：文章代码块固定深色高对比 token 配色（昼夜阅读面板通用） */
+.console-article .markdown-body pre {
+  --tok-keyword: #ffb86c; --tok-string: #a5d6a7; --tok-comment: #7f8c8d;
+  --tok-number: #f78c6c; --tok-function: #82aaff; --tok-variable: #e2c08d;
+  --tok-operator: #89ddff; --tok-macro: #c792ea; --tok-attribute: #ffcb6b;
+  --tok-heading: #ffcb6b; --tok-key: #82aaff;
+  --code-tool-fg: rgba(233, 233, 226, .55); --code-btn-fg: #e9e9e2;
+  --code-btn-bg: rgba(255, 255, 255, .1); --code-btn-border: rgba(255, 255, 255, .22);
+  position: relative;
+}
+.console-article .markdown-body pre.has-toolbar { padding-top: 40px; }
+.console-article .markdown-body pre .code-copy.copied { color: #4ade80; border-color: rgba(74, 222, 128, .65); }
+.console-article .markdown-body pre .code-copy.copy-failed { color: #f87171; border-color: rgba(248, 113, 113, .65); }

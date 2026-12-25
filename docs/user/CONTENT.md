@@ -22,6 +22,18 @@ draft = true
 
 
 
+
+## 代码块高亮与复制
+
+正文里的围栏代码块（```` ```语言 ````）会在浏览器端渐进增强：
+
+- 语法高亮：使用仓库内 `static/code.js` 的轻量 tokenizer，不走任何 CDN、不引入外部库，也不修改构建出的 HTML；
+  支持 `bash`/`sh`、`rust`、`toml`、`elisp`、`markdown`、`json`/`js`/`python` 等常用语言，`text` 与未知语言保持纯文本；
+- 每个代码块左上角显示语言名，右上角有「复制」按钮：优先 `navigator.clipboard`，不可用时回退 `execCommand`，
+  成功显示「已复制」、失败显示「复制失败」并短暂恢复；
+- 高亮使用 `textContent` + DOM 节点生成 `<span class="tok-*">`，不使用 `innerHTML`，代码内容中的 HTML 不会被当作标签执行；
+- 禁用 JavaScript 时仍是标准 `<pre><code>`，可正常阅读和手动复制。
+
 ## 文章目录（TOC）
 
 `blog.toml` 设置 `toc = "on"`（`init` 生成的站点默认开启）后：

@@ -1038,3 +1038,61 @@ fn day_night_theme_icons_and_toggle_assets() {
 }
 
 fn path_exists(p: &Path) -> bool { p.is_file() }
+
+/// 代码高亮与复制按钮：页面加载 code.js，CSS 提供 token/复制按钮样式，所有主题 base 模板接入。
+#[test]
+fn code_highlight_and_copy_assets_present() {
+    let p = setup("code");
+    let repo = project_root();
+    for d in ["templates", "static", "i18n", "themes"] {
+        copy_dir(&repo.join(d), &p.join(d));
+    }
+    fs::write(p.join("posts/2026-12-24-code-demo.md"), r#"+++
+title = "Code Demo"
+date = "2026-12-24"
+description = "code"
+tags = ["code"]
+draft = false
++++
+
+```rust
+fn main() {
+    let x = 42; // comment
+    println!("hi");
+}
+```
+
+```bash
+./scripts/markblog.sh build --base-url https://example.com
+```
+
+```toml
+title = "demo" # comment
+```
+"#).unwrap();
+    let base = "https://example.com/blog";
+    let b = run(&p, &["build", "--base-url", base, "--no-incremental"]);
+    assert!(b.status.success(), "{}", stderr(&b));
+    let v = run(&p, &["verify", "--base-url", base]);
+    assert!(v.status.success(), "{}", stdout(&v));
+
+    let html = fs::read_to_string(p.join("dist/posts/code-demo.html")).unwrap();
+    assert!(html.contains("class=\"language-rust\"") && html.contains("class=\"language-bash\""),
+        "pulldown-cmark 应输出 language-* 类: {}", html);
+    assert!(html.contains("code.js?v="), "文章页应加载 code.js 并带版本号");
+    assert!(p.join("dist/static/code.js").is_file());
+    let js = fs::read_to_string(p.join("dist/static/code.js")).unwrap();
+    for needle in ["navigator.clipboard", "execCommand", "language-", "tok-", "已复制", "复制失败"] {
+        assert!(js.contains(needle), "code.js 缺少 {} 逻辑", needle);
+    }
+    let css = fs::read_to_string(p.join("dist/static/style.css")).unwrap();
+    for needle in [".code-copy", ".code-toolbar", ".tok-keyword", ".tok-string", ".tok-comment"] {
+        assert!(css.contains(needle), "style.css 缺少 {} 样式", needle);
+    }
+    for f in ["templates/base.html", "themes/compact/templates/base.html",
+              "themes/paper/templates/base.html", "themes/console/templates/base.html"] {
+        let src = fs::read_to_string(repo.join(f)).unwrap();
+        assert!(src.contains("code.js?v="), "{} 未加载 code.js", f);
+    }
+    fs::remove_dir_all(&p).unwrap();
+}

@@ -92,6 +92,8 @@ draft = true
 # 正文
 ```
 
+文章代码块由内置 `static/code.js` 做纯前端渐进增强：轻量语法高亮（bash/rust/toml/elisp/markdown 等）+ 右上角一键复制按钮，零 CDN、零外部库。更多细节见 [docs/user/CONTENT.md](docs/user/CONTENT.md)。
+
 双语文章可用文件名 `*-zh.md` / `*-en.md` 自动配对，文章页右上角提供 `中文 / English` 切换，默认只展示站点 `language` 对应版本（详见 [docs/user/CONTENT.md](docs/user/CONTENT.md)）。
 
 `+++` TOML frontmatter；`title` 必填，`date` 必须是真实存在的 `YYYY-MM-DD`，标签不能为空。slug 与标签名走 `util::ascii_slug`，全站唯一入口、可逆无碰撞。坏输入 fail fast，报错带完整文件路径。支持表格、脚注、任务列表、删除线、标题属性、代码块。

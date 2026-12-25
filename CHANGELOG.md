@@ -13,6 +13,10 @@
 
 ### Added
 
+- 代码块语法高亮与一键复制：新增 `static/code.js`（纯原生 tokenizer + DOM 文本节点渲染，零 CDN/外部库、无 innerHTML 注入），
+  支持 bash/sh、rust、toml、elisp、markdown、json/js/python；代码块左上角显示语言名，右上角「复制」按钮
+  （`navigator.clipboard` + `execCommand` 回退，已复制/复制失败反馈）；所有主题加入对应 token 配色与按钮样式，
+  四个 base 模板加载 `code.js?v={{asset_version}}`，`init` 脚手架内嵌；新增回归 `code_highlight_and_copy_assets_present`。
 - 全天候昼夜主题（console 主题）：新增 `static/theme.js`，默认按本地时间自动（06:00–18:00 白天，其余夜晚），
   右上角图标按钮循环 `自动 → 白天 → 夜晚`，选择存 `localStorage`（key `markblog-theme`）；console CSS 提供
   浅色/深色两套 CSS 变量与阅读面板配色；所有主题导航、搜索框加内联 SVG 图标（无外链/CDN）。

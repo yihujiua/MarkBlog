@@ -49,6 +49,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("static/search.js", include_str!("../static/search.js")),
     ("static/theme.js", include_str!("../static/theme.js")),
     ("static/toc.js", include_str!("../static/toc.js")),
+    ("static/code.js", include_str!("../static/code.js")),
     ("static/style.css", include_str!("../static/style.css")),
     ("i18n/en.toml", include_str!("../i18n/en.toml")),
     ("i18n/zh-CN.toml", include_str!("../i18n/zh-CN.toml")),
